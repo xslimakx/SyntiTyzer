@@ -1,84 +1,84 @@
 # SyntiTyzer v1.1.2
 
-**Звук більше не тріщить на гучних акордах**
-- Причина: акорди на повній швидкості натиску виходили до +12 dBFS. Синт рахує без обмежень, а DAW і звукова карта зрізали все вище 0 dBFS, звідси тріск і шипіння. Перевірив усі 150 пресетів акордом з 4 нот.
-- **Новий вихідний лімітер** (LIM у шапці, LIMITER біля BASS MONO; увімкнений за замовчуванням): вихід ніколи не перевищує −0,3 dBFS. Він заглядає на 1,5 мс наперед, тож гучність знижується плавно, без жорсткого обрізання і клацань. Тихий звук проходить без змін. Синт повідомляє DAW про затримку 1,5 мс, і DAW її компенсує.
-- Гучність пресетів, у яких акорд був занадто гучний, знижено, тож лімітеру майже не доводиться працювати. Одиночні ноти звучать так само.
+**No more crackling on loud chords**
+- The cause: chords at full velocity came out at up to +12 dBFS. The synth computes without limits, and the DAW and the audio interface clipped everything above 0 dBFS, hence the crackle and hiss. I checked all 150 presets with a 4-note chord.
+- **A new output limiter** (LIM in the header, LIMITER next to BASS MONO; on by default): the output never goes above −0.3 dBFS. It looks 1.5 ms ahead, so the level comes down smoothly, without hard clipping or clicks. Quiet sound passes unchanged. The synth reports the 1.5 ms latency to the DAW, and the DAW compensates for it.
+- Presets whose chords were too loud have been turned down, so the limiter hardly has to work. Single notes sound the same.
 
-**MASTER як у Serum 2**
-- Ручка MASTER угорі праворуч. Тягни вгору / вниз (Shift — точніше) або коліщатком (крок 0,5 дБ). Подвійний клік або Ctrl+клік повертає 0 дБ, клік по значенню — ввести число. Значення більше не вилазить за рамку.
-- Поруч вихідний індикатор: L і R, помаранчева смуга показує, наскільки знижує гучність лімітер, а червоний вогник — що вихід кліпав (клік гасить).
-- Дубль MASTER з панелі OUTPUT прибрано, там тепер кнопка LIMITER.
-- «1 voice» замість «1 voices».
+**MASTER like in Serum 2**
+- The MASTER knob is at the top right. Drag up / down (Shift for finer) or use the wheel (0.5 dB steps). Double-click or Ctrl+click returns to 0 dB, a click on the value lets you type a number. The value no longer spills past its frame.
+- Next to it, an output meter: L and R, an orange bar shows how much the limiter turns the level down, and a red light shows that the output clipped (a click clears it).
+- The duplicate MASTER on the OUTPUT panel is gone; there is a LIMITER button there now.
+- "1 voice" instead of "1 voices".
 
 # SyntiTyzer v1.1.1
 
-**Вибір файлів через вікно**
-- Кнопки **OPEN FILE...** у браузерах пресетів, хвиль, шумів / семплів / імпульсів реверберації і мультисемплів (.sfz), а також **CHOOSE FILE...** для картинок теми, **IMPORT THEME...** і **EXPORT THEME...**. Більше не треба вписувати шлях (поле для шляху лишилось як запасний варіант).
-- Windows і macOS відкривають системне вікно. На Linux відкривається zenity (GNOME і більшість середовищ) або kdialog (KDE). Якщо немає жодного, синт про це скаже. Перетягування файлів теж працює, як і раніше.
-- Вікно не блокує синт: він далі грає й малюється, поки ти вибираєш файл.
+**Choosing files through a dialog**
+- **OPEN FILE...** buttons in the browsers for presets, waves, noises / samples / reverb impulses and multisamples (.sfz), plus **CHOOSE FILE...** for theme pictures, **IMPORT THEME...** and **EXPORT THEME...**. No more typing paths (the path field stays as a fallback).
+- Windows and macOS open the system dialog. On Linux it opens zenity (GNOME and most desktops) or kdialog (KDE). If neither is there, the synth says so. Dragging files in still works as before.
+- The dialog does not block the synth: it keeps playing and drawing while you choose a file.
 
-**Окремо для кожного осцилятора й модуля**
-- Картинки теми тепер окремі для **OSC A, OSC B, OSC C**, SUB, NOISE, FILTER, ENVELOPES, LFOS, VOICING, MACROS і кожної сторінки (MIX, FX, MATRIX, SEQ, GLOBAL), плюс фон вікна. У кожної картинки своя сила (THIS PICTURE). COPY TO B / C / A ставить одну картинку на всі три осцилятори.
-- **Свої кольори для OSC B і OSC C** (у темі Studio вони вже трохи різні). Кнопка «OSC B / C = OSC A» повертає один колір.
-- Старі файли тем (1.1.0) відкриваються як раніше: їхня спільна картинка осциляторів ставиться на всі три.
-- Повідомлення внизу шапки тепер показуються повністю, а не обрізаються.
+**Separately for each oscillator and module**
+- Theme pictures are now separate for **OSC A, OSC B, OSC C**, SUB, NOISE, FILTER, ENVELOPES, LFOS, VOICING, MACROS and each page (MIX, FX, MATRIX, SEQ, GLOBAL), plus the window background. Each picture has its own strength (THIS PICTURE). COPY TO B / C / A puts one picture on all three oscillators.
+- **Own colours for OSC B and OSC C** (in the Studio theme they already differ slightly). The "OSC B / C = OSC A" button brings back a single colour.
+- Old theme files (1.1.0) open as before: their shared oscillator picture is put on all three.
+- Messages at the bottom of the header are now shown in full instead of being cut off.
 
-# SyntiTyzer v1.1.0 (раніше NyashkSynth)
+# SyntiTyzer v1.1.0 (formerly NyashkSynth)
 
-**Нова назва: SyntiTyzer.** Старі проєкти з NyashkSynth відкриваються з SyntiTyzer (той самий ідентифікатор плагіна), папка з твоїми пресетами, таблицями й шумами переїжджає сама (`~/.config/SyntiTyzer`, Windows: `%APPDATA%\SyntiTyzer`).
+**A new name: SyntiTyzer.** Old projects with NyashkSynth open with SyntiTyzer (the same plugin ID), and the folder with your presets, tables and noises moves by itself (`~/.config/SyntiTyzer`, Windows: `%APPDATA%\SyntiTyzer`).
 
-**Звук: більше немає «обмеження» і слабкого басу**
-- Прибрано запобіжний клiпер на виході, який м'яко стискав усе вище −1,4 дБ: тепер він спрацьовує лише вище +12 дБ (захист від випадкових вибухів), звичайні й гучні рівні проходять без змін.
-- Master за замовчуванням 0 дБ (було −6), діапазон до +12 дБ.
-- Хвилі нормалізуються за піком, як в інших wavetable-синтах: квадрат і інші «повні» хвилі більше не тихіші на 6 дБ за пилку.
-- SUB на повну гучність (раніше максимум був −3 дБ), за замовчуванням 75%.
-- Init-звук тепер пилка (як звично), сустейн ENV 1 за замовчуванням 100%.
-- Разом: Init-звук на 11 дБ гучніший (пік −3,4 дБFS замість −14,7), бас на C2 з SUB: RMS −5 дБFS замість −16.
-- **BASS MONO:** все нижче вибраної частоти (40–400 Гц, стандарт 120) стає моно: тугий низ по центру, який не розвалюється в клубі й на телефоні.
-- Усі 146 заводських пресетів вирівняні за гучністю (пік близько −3 дБFS), старі звучать так само, лише рівно.
+**Sound: no more "limiting" and weak bass**
+- Removed the safety clipper on the output that softly squeezed everything above −1.4 dB: it now acts only above +12 dB (protection against accidental blow-ups), normal and loud levels pass unchanged.
+- Master defaults to 0 dB (was −6), range up to +12 dB.
+- Waves are normalised by peak, as in other wavetable synths: a square and other "full" waves are no longer 6 dB quieter than a saw.
+- SUB at full level (the maximum used to be −3 dB), 75% by default.
+- The Init sound is now a saw (as usual), ENV 1 sustain defaults to 100%.
+- Altogether: the Init sound is 11 dB louder (peak −3.4 dBFS instead of −14.7), a C2 bass with SUB: RMS −5 dBFS instead of −16.
+- **BASS MONO:** everything below the chosen frequency (40–400 Hz, 120 by default) becomes mono: a tight low end in the centre that does not fall apart in a club or on a phone.
+- All 146 factory presets are level-matched (peak around −3 dBFS); the old ones sound the same, just even.
 
-**Новий вигляд і розкладка в стилі Serum 2** (свої кольори, свої значки)
-- Вгорі: назва, вкладки OSC / MIX / FX / MATRIX / GLOBAL, меню (Init, Random, Hybrid, копіювання осциляторів), пресети, undo / redo, гучність.
-- OSC: SUB і NOISE вузькими модулями зліва, OSC A / B / C, FILTER справа. В осциляторі: кнопка живлення, тип, зліва OCT / SEM / FIN / MODE, назва таблиці з < >, великий 3D-вейвтейбл, два меню WARP, ряд UNISON / DETUNE / BLEND / WIDTH / STACK і ряд WT POS / WARP / WARP 2 / PHASE / RAND / PAN / LEVEL.
-- Внизу модулі ENV (вкладки ENV 1–4, великий графік, ряд DELAY ATTACK HOLD DECAY SUSTAIN RELEASE і нахили), LFO (вкладки LFO 1–8 з редактором) і VOICING (POLY / MONO / LEGATO, голоси, PORTA, BEND, TUNE, спектр виходу, BASS MONO). Вкладки ENV / LFO тягнуться на ручку, як джерела модуляції.
-- Нижня смуга: 8 макросів (під кожним чіп для перетягування), джерела VELO / NOTE / AFTER / WHEEL / BEND / RANDOM / OSC / FILT / LANE, кнопки ARP і CLIP.
-- **MIX**: мікшер з каналами SUB, OSC A/B/C, NOISE (живлення, маршрут F1 / F2 / напряму, панорама, фейдер), FILTER 1/2 (тип, cutoff, res, drive, mix, series), BUS 2 і MAIN (BASS MONO, гучність).
-- **FX**: у кожного ефекту свій значок у ланцюжку, у меню додавання і в заголовку.
-- Шрифт Inter (SIL OFL); спектри з м'якою заливкою. Увімкнені кнопки як у Serum: темні з кольоровим текстом і рамкою, а не суцільна заливка.
+**A new look and layout in the style of Serum 2** (own colours, own icons)
+- At the top: the name, OSC / MIX / FX / MATRIX / GLOBAL tabs, the menu (Init, Random, Hybrid, oscillator copying), presets, undo / redo, volume.
+- OSC: SUB and NOISE as narrow modules on the left, OSC A / B / C, FILTER on the right. In an oscillator: power button, type, OCT / SEM / FIN / MODE on the left, the table name with < >, a big 3D wavetable, two WARP menus, a row of UNISON / DETUNE / BLEND / WIDTH / STACK and a row of WT POS / WARP / WARP 2 / PHASE / RAND / PAN / LEVEL.
+- At the bottom, the ENV module (ENV 1–4 tabs, a big graph, a row of DELAY ATTACK HOLD DECAY SUSTAIN RELEASE and the slopes), LFO (LFO 1–8 tabs with an editor) and VOICING (POLY / MONO / LEGATO, voices, PORTA, BEND, TUNE, output spectrum, BASS MONO). The ENV / LFO tabs can be dragged onto a knob as modulation sources.
+- The bottom strip: 8 macros (a drag chip under each), the VELO / NOTE / AFTER / WHEEL / BEND / RANDOM / OSC / FILT / LANE sources, the ARP and CLIP buttons.
+- **MIX**: a mixer with SUB, OSC A/B/C and NOISE channels (power, routing F1 / F2 / direct, pan, fader), FILTER 1/2 (type, cutoff, res, drive, mix, series), BUS 2 and MAIN (BASS MONO, volume).
+- **FX**: every effect has its own icon in the chain, in the add menu and in its header.
+- The Inter font (SIL OFL); spectra with a soft fill. Buttons that are on look like in Serum: dark with coloured text and frame rather than a solid fill.
 
-**Теми і кастомізація**
-- Базовий вигляд чорно-сіро-білий, а кожна категорія має свій колір: осцилятори, SUB, NOISE, фільтр, огинаючі, LFO, ефекти, voicing, макроси, матриця, арп/секвенсор (значення, криві, активні кнопки, смужка в заголовку модуля). Вимикається кнопкою COLOUR BY CATEGORY.
-- Вбудовані теми: Studio (стандарт), Mono, Coral (вигляд 1.1.0), Ocean, Neon.
-- Сторінка GLOBAL → THEME & LAYOUT (або меню → THEME & LAYOUT): піпетка для кожного з 20 кольорів, ROUNDNESS (від квадратних кутів до круглих), PANEL OPACITY, PICTURE DARKEN, PICTURE SOFTNESS, MODULE PICTURES.
-- **Картинки:** фон усього вікна і окремо для кожного типу модулів (PNG / JPG). Перетягни картинку на плитку, на потрібний модуль сторінки OSC, або впиши шлях. Модулі стають напівпрозорими, фон темнішає й розмивається, тому ручки лишаються читабельними.
-- **Свої теми й обмін:** SAVE зберігає тему у файл `Themes/<назва>.theme`. Картинки зберігаються всередині файлу, тож той, кому ти його надішлеш, побачить точно той самий вигляд, навіть якщо в нього цих картинок немає. Отриманий .theme просто перетягни на вікно синта: він сам додасться у список. Файл текстовий, кольори можна правити і в редакторі.
-- **Перестановка модулів:** меню → MOVE MODULES (або кнопка на сторінці теми): перетягни модуль на інший у тому ж ряду, і вони поміняються місцями (SUB/NOISE, OSC A/B/C, FILTER зверху; ENV, LFO, VOICING знизу). RESET LAYOUT повертає стандартне.
-- Тема, картинки і розкладка спільні для всіх копій синта й не залежать від пресету (`ui.cfg` у папці синта).
+**Themes and customisation**
+- The base look is black, grey and white, and each category has its own colour: oscillators, SUB, NOISE, filter, envelopes, LFOs, effects, voicing, macros, matrix, arp/sequencer (values, curves, active buttons, a strip in the module header). Turned off with the COLOUR BY CATEGORY button.
+- Built-in themes: Studio (default), Mono, Coral (the 1.1.0 look), Ocean, Neon.
+- The GLOBAL → THEME & LAYOUT page (or menu → THEME & LAYOUT): a colour picker for each of the 20 colours, ROUNDNESS (from square to round corners), PANEL OPACITY, PICTURE DARKEN, PICTURE SOFTNESS, MODULE PICTURES.
+- **Pictures:** a background for the whole window and a separate one for each module type (PNG / JPG). Drag a picture onto a tile, onto the module you want on the OSC page, or type the path. The modules become semi-transparent and the background darkens and blurs, so the knobs stay readable.
+- **Your own themes and sharing:** SAVE stores the theme in the file `Themes/<name>.theme`. The pictures are stored inside the file, so whoever you send it to sees exactly the same look, even if they do not have those pictures. Just drag a received .theme onto the synth window: it adds itself to the list. The file is plain text, so the colours can be edited in a text editor too.
+- **Rearranging modules:** menu → MOVE MODULES (or the button on the theme page): drag a module onto another in the same row and they swap places (SUB/NOISE, OSC A/B/C, FILTER at the top; ENV, LFO, VOICING at the bottom). RESET LAYOUT brings back the default.
+- The theme, pictures and layout are shared by all copies of the synth and do not depend on the preset (`ui.cfg` in the synth folder).
 
-**Нове для саунд-дизайну**
-- **Компресор: UPWARD** (підтягування тихого). Разом з MULTIBAND це звук «OTT»: гучне тримається, тихі деталі й хвости витягуються. Графік показує справжню криву (м'яке коліно, підтягування, тиша не роздувається) і три смуги з частотами розділу. Смуги тепер складаються рівно (виправлено фазову нерівність біля частот розділу).
-- **5 нових типів фільтра:** LP 18, Acid (303-подібний, з резонансом, що не з'їдає бас), MS-20 LP (кричущий резонанс, який не зривається), Band 24, Comb Dist (гарчливий металевий гребінь).
-- **Макроси можна перейменувати:** подвійний клік по назві під ручкою макроса. Назви зберігаються в пресеті й проєкті.
-- **Вкладка SEQ у шапці** (арпеджіатор і clip-секвенсор). Раніше туди можна було потрапити лише кнопками ARP/CLIP. Поки грає арп чи кліп, на вкладці горить крапка.
-- 4 нові пресети: OTT Growl, Acid 303, MS Scream, Metal Comb Bass.
-- **Гучність пресетів вирівняна** за гучністю найгучніших 300 мс, а не за піком. Різниця між пресетами була до 30 дБ, а плаки й удари звучали надто тихо. Пік ніде не вище −0,3 дБFS.
+**New for sound design**
+- **Compressor: UPWARD** (lifting the quiet parts). Together with MULTIBAND this is the "OTT" sound: loud parts are held, quiet details and tails are pulled up. The graph shows the real curve (soft knee, upward lift, silence is not blown up) and the three bands with their crossover frequencies. The bands now sum flat (fixed a phase ripple near the crossover frequencies).
+- **5 new filter types:** LP 18, Acid (303-like, with a resonance that does not eat the bass), MS-20 LP (a screaming resonance that does not break up), Band 24, Comb Dist (a growling metallic comb).
+- **Macros can be renamed:** double-click the name under a macro knob. The names are saved in the preset and the project.
+- **A SEQ tab in the header** (arpeggiator and clip sequencer). Before, you could only get there with the ARP/CLIP buttons. While the arp or a clip is playing, a dot lights up on the tab.
+- 4 new presets: OTT Growl, Acid 303, MS Scream, Metal Comb Bass.
+- **Preset levels are matched** by the loudness of the loudest 300 ms instead of the peak. The difference between presets was up to 30 dB, and plucks and hits sounded too quiet. The peak is nowhere above −0.3 dBFS.
 
-**Аудіопотік і продуктивність**
-- Ланцюг ефектів більше не виділяє пам'ять на кожному блоці і при модуляції ефектів (раніше: кілька виділень на блок, а з модуляцією ще кожні 64 семпли).
-- Замінені таблиці, семпли й імпульси реверберації звільняє вікно, а не аудіопотік. Великі звільнення пам'яті в аудіопотоці могли давати клацання.
-- MASTER змінюється плавно (~5 мс), без «сходинок» на кожному блоці.
-- Прибрано мертвий код і всі попередження компілятора, сірі кольори, що лишились від старої палітри, тепер ідуть із теми.
+**Audio thread and performance**
+- The effects chain no longer allocates memory on every block or when effects are modulated (before: several allocations per block, plus every 64 samples with modulation).
+- Replaced tables, samples and reverb impulses are freed by the GUI, not the audio thread. Large memory frees on the audio thread could cause clicks.
+- MASTER changes smoothly (~5 ms), with no "steps" on every block.
+- Removed dead code and all compiler warnings; the grey colours left over from the old palette now come from the theme.
 
-**Ручки і модуляція**
-- Перетягування самої ручки тепер завжди крутить ручку. Раніше захват біля краю ручки змінював глибину модуляції.
-- Глибина модуляції змінюється лише кільцями поза ручкою (під курсором вони підсвічуються, курсор стає ↕) або Ctrl + перетягування.
-- Виправлено помилку в бібліотеці вікна на Linux: затиснута ліва кнопка миші сприймалась як Alt, середня як Num Lock. Через це, наприклад, під час перетягування не грали клавіші комп'ютерної клавіатури.
-- Перетягування .wav на осцилятор чи NOISE знову влучає в потрібний модуль (зони відставали від нової розкладки).
+**Knobs and modulation**
+- Dragging the knob itself now always turns the knob. Before, grabbing near the edge of the knob changed the modulation depth.
+- The modulation depth is changed only with the rings outside the knob (they light up under the cursor and the cursor becomes ↕) or with Ctrl + drag.
+- Fixed a bug in the window library on Linux: a held left mouse button was taken for Alt, the middle one for Num Lock. Because of this, for example, the computer keyboard keys did not play while dragging.
+- Dropping a .wav onto an oscillator or NOISE lands in the right module again (the drop zones lagged behind the new layout).
 
 # NyashkSynth v1.0.6
 
-- Кілька копій плагіна в одному проєкті тепер відкриваються миттєво: раніше друге вікно відкривалося до 1,5 с, а закриття будь-якого вікна блокувало DAW до 1 с (вікно чекало, поки закриються всі вікна наших плагінів у процесі, а не лише своє). Через це в Bitwig перше вікно могло на секунду зникати.
+- Several copies of the plugin in one project now open instantly: before, the second window took up to 1.5 s to open, and closing any window blocked the DAW for up to 1 s (a window waited for every window of our plugins in the process to close, not just its own). Because of this the first window in Bitwig could disappear for a second.
 
 # NyashkSynth v1.0.5
 
