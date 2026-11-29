@@ -1,3 +1,24 @@
+# SyntiTyzer v1.1.3
+
+**No more clicks between notes**
+- The cause: when a new note took over a voice that was still sounding (Mono and Legato after you let go of a key, a note pressed again, a stolen voice in Poly), the old note was frozen at its last sample and dropped to zero in a few milliseconds while the new one started from scratch. That left a small dip and a step in the wave, heard as a click. Hollow Flute (Legato) showed it on every detached note, the mono basses on every note.
+- Now the old note keeps playing in a spare slot and fades out over 5 ms while the new one fades in. In Mono / Legato the oscillators, sub, noise and filters simply carry on from the old note, so both sides of the cross-fade are the same sound and the change is seamless. Samples and grains still start from the beginning. Several keys at the same moment in Mono no longer leave a short ghost of the skipped notes.
+- Filter envelopes ("snappy" plucks and stabs): the cutoff used to move in 16-sample steps, which buzzed or clicked on fast envelopes. It now follows the envelope every 4 samples.
+- The volume destination of the matrix moves smoothly instead of in steps.
+- A logarithmic release curve no longer ends with a jump to silence (the note used to stop while still at a few percent). A logarithmic attack curve gets a 2 ms fade-in, so it does not jump on its first sample either.
+- Legato with glide off: the pitch now bends within about a millisecond instead of jumping inside a wave.
+- I checked all 150 factory presets in Poly, Mono and Legato: legato lines, detached notes, fast repeats, chords and more notes than voices.
+
+**Noise follows the pitch**
+- The pitch wheel, the noise PITCH knob, KEY and the "Noise Pitch" matrix destination used to move only a loaded sample. The built-in noises (white, pink, brown, hiss, crackle, dust, vinyl, tape, wind, digital ...) stayed put. Now they all follow: bend down and the noise gets darker, bend up and it gets brighter. With KEY on, the noise follows the keys and the glide too.
+- Filter KEY TRACK now follows the pitch wheel and glide as well, not just the key that was pressed. A comb or resonator filter tuned to the note now bends with it.
+
+**LFO DELAY and RISE without TRIG**
+- DELAY and RISE only worked with TRIG on. On a free-running LFO they did nothing, so a delayed vibrato needed TRIG. Now each new note fades the LFO in from its own start, with or without TRIG.
+
+**Checked: every control does something**
+- An automatic pass sets each of the ~1000 parameters to two values and compares the sound, in a patch with everything switched on, plus separate passes for unison, warp, spectral, sample and granular modes, LFO trigger, envelopes, legato, arpeggiator, tunings, key lock, both FX racks and every FX matrix destination. The only controls that changed nothing were ones that depend on another setting (for example DIV while SYNC is off, unison detune with 1 voice, EQ frequencies at 0 dB gain, unused knobs of an effect).
+
 # SyntiTyzer v1.1.2
 
 **No more crackling on loud chords**

@@ -2808,9 +2808,9 @@ fn noise_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui,
     knob_s(ui, setter, &p.noise_level, "LEVEL", cell(r.left() + 8.0, ky, tw), "Noise level", false);
     knob_s(ui, setter, &p.noise_pan, "PAN", cell(r.left() + 8.0 + tw, ky, tw), "Noise stereo position", true);
     mdst(ModDst::NoisePitch);
-    knob_s(ui, setter, &p.noise_pitch, "PITCH", cell(r.left() + 8.0 + tw * 2.0, ky, tw), "Playback pitch (semitones)", true);
+    knob_s(ui, setter, &p.noise_pitch, "PITCH", cell(r.left() + 8.0 + tw * 2.0, ky, tw), "Noise pitch in semitones: shifts the noise colour (or a sample) up / down. Pitch bend moves it too", true);
     let by = r.top() + 64.0;
-    if pill_tip(ui, Rect::from_min_size(Pos2::new(r.right() - 58.0, by), Vec2::new(24.0, 20.0)), "K", p.noise_key.value(), "KEY: sample pitch follows the keyboard") {
+    if pill_tip(ui, Rect::from_min_size(Pos2::new(r.right() - 58.0, by), Vec2::new(24.0, 20.0)), "K", p.noise_key.value(), "KEY: noise pitch follows the keyboard (and glide)") {
         set_b(setter, &p.noise_key, !p.noise_key.value());
     }
     if pill_tip(ui, Rect::from_min_size(Pos2::new(r.right() - 32.0, by), Vec2::new(24.0, 20.0)), "L", p.noise_loop.value(), "LOOP the sample (off = play once)") {
@@ -2858,11 +2858,11 @@ fn sub_noise_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, _shared: 
     knob_s(ui, setter, &p.noise_level, "LEVEL", cell(kx, ky, w), "Noise level", false);
     knob_s(ui, setter, &p.noise_pan, "PAN", cell(kx + w, ky, w), "Noise stereo position", true);
     mdst(ModDst::NoisePitch);
-    knob_s(ui, setter, &p.noise_pitch, "PITCH", cell(kx + w * 2.0, ky, w), "Playback pitch of a loaded sample (semitones)", true);
+    knob_s(ui, setter, &p.noise_pitch, "PITCH", cell(kx + w * 2.0, ky, w), "Noise pitch in semitones: shifts the noise colour (or a sample) up / down. Pitch bend moves it too", true);
     knob_s(ui, setter, &p.noise_phase, "START", cell(kx + w * 3.0, ky, w), "Where the sample starts", false);
     knob_s(ui, setter, &p.noise_rand, "RAND", cell(kx + w * 4.0, ky, w), "Random start position", false);
     let py = y + 206.0;
-    if pill_tip(ui, Rect::from_min_size(Pos2::new(kx, py), Vec2::new(70.0, 22.0)), "KEY", p.noise_key.value(), "Sample pitch follows the keyboard") {
+    if pill_tip(ui, Rect::from_min_size(Pos2::new(kx, py), Vec2::new(70.0, 22.0)), "KEY", p.noise_key.value(), "Noise pitch follows the keyboard (and glide)") {
         set_b(setter, &p.noise_key, !p.noise_key.value());
     }
     if pill_tip(ui, Rect::from_min_size(Pos2::new(kx + 76.0, py), Vec2::new(70.0, 22.0)), "LOOP", p.noise_loop.value(), "Loop the sample (off = play once)") {
@@ -3774,10 +3774,10 @@ fn lfo_cards(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared
         } else {
             knob_s(ui, setter, &l.rate, "RATE", cell(x, ky, kw), "LFO rate", false);
         }
-        knob_s(ui, setter, &l.rise, "RISE", cell(x + kw, ky, kw), "Fade-in time (needs TRIG)", false);
+        knob_s(ui, setter, &l.rise, "RISE", cell(x + kw, ky, kw), "Fade-in time of the LFO after each note starts", false);
         knob_s(ui, setter, &l.smooth, "SMOOTH", cell(x + kw * 2.0, ky, kw), "Smooths the LFO output", false);
         let ky2 = ky + 74.0;
-        knob_s(ui, setter, &l.delay, "DELAY", cell(x, ky2, kw), "Wait this long after the note starts before the LFO begins (needs TRIG)", false);
+        knob_s(ui, setter, &l.delay, "DELAY", cell(x, ky2, kw), "Wait this long after the note starts before the LFO begins", false);
         knob_s(ui, setter, &l.phase, "PHASE", cell(x + kw, ky2, kw), "Start phase of the LFO", false);
         let pw = kw - 2.0;
         let px = x + kw * 2.0 + 1.0;

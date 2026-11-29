@@ -1102,18 +1102,19 @@ fn mono_retriggers_the_held_key_when_the_top_key_is_released() {
     let run = |mode: VoiceMode| {
         let mut e = engine();
         e.patch.vmode = mode;
-        e.patch.env[0].s = 1.0;
+        e.patch.env[0].s = 0.3;
         e.note_on(60, 1.0);
         render_vec(&mut e, 24000);
         e.note_on(67, 1.0);
         render_vec(&mut e, 24000);
         e.note_off(67);
-        // Mono restarts the amp envelope (attack from zero), Legato keeps it running
-        let v = render_vec(&mut e, 64);
-        rms(&v)
+        // Mono plays the held key again: the amp envelope attacks again (from where it is, so
+        // without a click) and the level rises over the sustain; Legato keeps it at the sustain
+        let v = render_vec(&mut e, 4800);
+        rms(&v[1000..])
     };
     let (mono, leg) = (run(VoiceMode::Mono), run(VoiceMode::Legato));
-    assert!(mono < leg, "mono {mono} should restart quieter than legato {leg}");
+    assert!(mono > 1.5 * leg, "mono {mono} should re-attack above legato {leg}");
 }
 
 #[test]
