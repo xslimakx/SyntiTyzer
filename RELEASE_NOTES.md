@@ -9,6 +9,16 @@
 - Legato with glide off: the pitch now bends within about a millisecond instead of jumping inside a wave.
 - I checked all 150 factory presets in Poly, Mono and Legato: legato lines, detached notes, fast repeats, chords and more notes than voices.
 
+**Noise follows the pitch**
+- The pitch wheel, the noise PITCH knob, KEY and the "Noise Pitch" matrix destination used to move only a loaded sample. The built-in noises (white, pink, brown, hiss, crackle, dust, vinyl, tape, wind, digital ...) stayed put. Now they all follow: bend down and the noise gets darker, bend up and it gets brighter. With KEY on, the noise follows the keys and the glide too.
+- Filter KEY TRACK now follows the pitch wheel and glide as well, not just the key that was pressed. A comb or resonator filter tuned to the note now bends with it.
+
+**LFO DELAY and RISE without TRIG**
+- DELAY and RISE only worked with TRIG on. On a free-running LFO they did nothing, so a delayed vibrato needed TRIG. Now each new note fades the LFO in from its own start, with or without TRIG.
+
+**Checked: every control does something**
+- An automatic pass sets each of the ~1000 parameters to two values and compares the sound, in a patch with everything switched on, plus separate passes for unison, warp, spectral, sample and granular modes, LFO trigger, envelopes, legato, arpeggiator, tunings, key lock, both FX racks and every FX matrix destination. The only controls that changed nothing were ones that depend on another setting (for example DIV while SYNC is off, unison detune with 1 voice, EQ frequencies at 0 dB gain, unused knobs of an effect).
+
 # SyntiTyzer v1.1.2
 
 **No more crackling on loud chords**

@@ -390,6 +390,96 @@ impl Patch {
 
 // ---------------------------------------------------------------- helpers
 
+/// One sample of a generated noise colour (everything but the sample file).
+fn gen_noise(ty: NoiseType, v: &mut Voice) -> f32 {
+    v.rnd ^= v.rnd << 13;
+    v.rnd ^= v.rnd >> 17;
+    v.rnd ^= v.rnd << 5;
+    let w = (v.rnd as f32 / u32::MAX as f32) * 2.0 - 1.0;
+    match ty {
+        NoiseType::White => w,
+        NoiseType::Pink => {
+            v.nz[0] = 0.99886 * v.nz[0] + w * 0.055_517_9;
+            v.nz[1] = 0.99332 * v.nz[1] + w * 0.075_075_9;
+            v.nz[2] = 0.96900 * v.nz[2] + w * 0.153_852;
+            (v.nz[0] + v.nz[1] + v.nz[2] + w * 0.1848) * 0.45
+        }
+        NoiseType::Brown => {
+            v.nz[3] = (v.nz[3] + 0.02 * w) / 1.02;
+            v.nz[3] * 6.0
+        }
+        NoiseType::Hiss => {
+            v.nz[4] += 0.35 * (w - v.nz[4]);
+            (w - v.nz[4]) * 0.9
+        }
+        NoiseType::Crackle => {
+            if (w.abs() * 0.5 + 0.5) > 0.9997 {
+                v.nz[5] = w.signum() * (0.4 + 0.6 * w.abs());
+            } else {
+                v.nz[5] *= 0.55;
+            }
+            v.nz[5] * 1.6
+        }
+        NoiseType::Blue => {
+            let d = w - v.nz[6];
+            v.nz[6] = w;
+            d * 0.7
+        }
+        NoiseType::Violet => {
+            let d1 = w - v.nz[6];
+            v.nz[6] = w;
+            let d2 = d1 - v.nz[7];
+            v.nz[7] = d1;
+            d2 * 0.4
+        }
+        NoiseType::Dust => {
+            if (w.abs() * 0.5 + 0.5) > 0.9985 {
+                w.signum() * (0.3 + 0.7 * hash01(v.rnd >> 3))
+            } else {
+                0.0
+            }
+        }
+        NoiseType::Vinyl => {
+            if (w.abs() * 0.5 + 0.5) > 0.9992 {
+                v.nz[5] = w.signum() * (0.3 + 0.7 * w.abs());
+            } else {
+                v.nz[5] *= 0.6;
+            }
+            v.nz[3] = (v.nz[3] + 0.02 * w) / 1.02;
+            v.nz[4] += 0.35 * (w - v.nz[4]);
+            v.nz[5] * 1.2 + v.nz[3] * 1.4 + (w - v.nz[4]) * 0.08
+        }
+        NoiseType::Tape => {
+            v.nz[4] += 0.5 * (w - v.nz[4]); // low-pass ~ 8 kHz
+            v.nz[8] += 0.08 * (v.nz[4] - v.nz[8]); // slow part, subtracted -> band-pass
+            (v.nz[4] - v.nz[8]) * 1.1
+        }
+        NoiseType::Wind => {
+            // slow random gusts through a low-pass
+            if v.rnd & 0xFFF == 0 {
+                v.nz[9] = hash01(v.rnd >> 5);
+            }
+            // state may be left over from another noise type after a live switch: keep it in range
+            v.nz[9] = v.nz[9].clamp(0.0, 1.0);
+            v.nz[8] = (v.nz[8] + 0.0004 * (v.nz[9] - v.nz[8])).clamp(0.0, 1.0);
+            v.nz[3] = ((v.nz[3] + 0.02 * w) / 1.02).clamp(-4.0, 4.0);
+            v.nz[4] += (0.01 + 0.08 * v.nz[8]) * (v.nz[3] * 6.0 - v.nz[4]);
+            v.nz[4] = v.nz[4].clamp(-30.0, 30.0);
+            v.nz[4] * (0.5 + 1.5 * v.nz[8])
+        }
+        NoiseType::Digital => {
+            v.nz[6] += 1.0;
+            if v.nz[6] >= 6.0 {
+                v.nz[6] = 0.0;
+                v.nz[7] = w;
+            }
+            v.nz[7]
+        }
+        NoiseType::None => 0.0,
+        NoiseType::Sample => 0.0,
+    }
+}
+
 #[inline]
 fn hash01(x: u32) -> f32 {
     let mut h = x.wrapping_mul(0x9E37_79B1) ^ 0x85EB_CA6B;
@@ -889,6 +979,9 @@ struct Voice {
     dec: [OsDec; 3],
     fprev: [f32; 2],
     nz: [f32; 10],
+    /// pitched noise: read position between the last two generated values
+    nzph: f32,
+    nzv: [f32; 2],
     nph: f32,
     nplaying: bool,
     lfo_s: [f32; NLFO],
@@ -938,6 +1031,8 @@ impl Voice {
             lvg: -1.0,
             tail: 0.0,
             nz: [0.0; 10],
+            nzph: 0.0,
+            nzv: [0.0; 2],
             nph: 0.0,
             nplaying: false,
             lfo_s: [0.0; NLFO],
@@ -1392,6 +1487,10 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
     // glide
     v.freq += (v.tfreq - v.freq) * c.glide_coef;
     v.t += m as f32 / fs;
+    // the pitch that sounds, in semitones from C4: glide, master tune and tuning included
+    let key_st = 12.0 * (v.freq * c.tune / (p.a4 * 0.594_603_6)).max(1e-6).log2();
+    // what follows the keyboard (filter key tracking) also follows the pitch wheel
+    let track_st = key_st + c.bend;
 
     // ---- modulation sources
     let mut lfo = [0.0f32; NLFO];
@@ -1424,7 +1523,16 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
                 }
             }
         } else {
-            c.glfo[i]
+            // free-running: the shared LFO, but DELAY and RISE still fade it in for each new note
+            // (a delayed vibrato works without TRIG as well)
+            let lp = &p.lfo[i];
+            if v.t < lp.delay_s {
+                0.0
+            } else if lp.rise_s > 0.0 {
+                c.glfo[i] * ((v.t - lp.delay_s) / lp.rise_s).min(1.0)
+            } else {
+                c.glfo[i]
+            }
         };
         let sm = p.lfo[i].smooth;
         // free-running LFOs are already smoothed once in process_inner (c.glfo)
@@ -1653,10 +1761,10 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
         let drive = (fp.drive + md[i_drv]).clamp(0.0, 1.0);
         let res = (fp.res + md[i_res]).clamp(0.0, 1.0);
         let mix = (fp.mix + md[i_mix]).clamp(0.0, 1.0);
-        let shift = 2f32.powf(md[i_cut] * 6.0 + fp.keytrack * (v.note as f32 - 60.0) / 12.0);
+        let shift = 2f32.powf(md[i_cut] * 6.0 + fp.keytrack * track_st / 12.0);
         let fc = (fp.cutoff * shift).clamp(20.0, (0.45 * fs).min(20000.0));
         if fp.ty != FilterType::Custom && m > SWEEP_STEP && p.slots.iter().any(|sl| sl.dst as usize == i_cut && sl.amount != 0.0 && (env_src(sl.src) || env_src(sl.aux))) {
-            sweep[fi] = Some((fp.cutoff * 2f32.powf(fp.keytrack * (v.note as f32 - 60.0) / 12.0), res, md[i_cut]));
+            sweep[fi] = Some((fp.cutoff * 2f32.powf(fp.keytrack * track_st / 12.0), res, md[i_cut]));
         }
         let mut co = filter_coefs(fp.ty, fc, res, fs, comb_len);
         if fp.ty == FilterType::Custom {
@@ -1678,12 +1786,13 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
     let vg_step = (vg - vg0) / m as f32;
     let sub_pan = (p.sub_pan + md[13]).clamp(-1.0, 1.0);
     let (sub_l, sub_r) = (1.0 - sub_pan.max(0.0), 1.0 + sub_pan.min(0.0));
-    // noise sample playback rate
+    // noise pitch: PITCH knob + matrix + pitch bend (+ the played pitch with KEY, glide and
+    // tuning included); a sample file plays at that rate, the generated colours run that much faster
+    let nz_st = p.noise_pitch + md[21] * 24.0 + c.bend + if p.noise_key { key_st } else { 0.0 };
     let nz_rate = if p.noise_type == NoiseType::Sample {
-        let st = p.noise_pitch + md[21] * 24.0 + if p.noise_key { v.note as f32 - 60.0 } else { 0.0 } + c.bend;
-        2f32.powf(st / 12.0) * crate::sample::SAMPLE_RATE as f32 / fs
+        2f32.powf(nz_st / 12.0) * crate::sample::SAMPLE_RATE as f32 / fs
     } else {
-        0.0
+        2f32.powf(nz_st.clamp(-96.0, 48.0) / 12.0)
     };
 
     // spectral oscillators: one rotating phasor per partial, re-seeded from exact phases every block
@@ -1965,111 +2074,40 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
         }
         let mut noise = [0.0f32; 2];
         if noise_level > 0.0 {
-            v.rnd ^= v.rnd << 13;
-            v.rnd ^= v.rnd >> 17;
-            v.rnd ^= v.rnd << 5;
-            let w = (v.rnd as f32 / u32::MAX as f32) * 2.0 - 1.0;
-            let x = match p.noise_type {
-                NoiseType::White => w,
-                NoiseType::Pink => {
-                    v.nz[0] = 0.99886 * v.nz[0] + w * 0.055_517_9;
-                    v.nz[1] = 0.99332 * v.nz[1] + w * 0.075_075_9;
-                    v.nz[2] = 0.96900 * v.nz[2] + w * 0.153_852;
-                    (v.nz[0] + v.nz[1] + v.nz[2] + w * 0.1848) * 0.45
-                }
-                NoiseType::Brown => {
-                    v.nz[3] = (v.nz[3] + 0.02 * w) / 1.02;
-                    v.nz[3] * 6.0
-                }
-                NoiseType::Hiss => {
-                    v.nz[4] += 0.35 * (w - v.nz[4]);
-                    (w - v.nz[4]) * 0.9
-                }
-                NoiseType::Crackle => {
-                    if (w.abs() * 0.5 + 0.5) > 0.9997 {
-                        v.nz[5] = w.signum() * (0.4 + 0.6 * w.abs());
-                    } else {
-                        v.nz[5] *= 0.55;
-                    }
-                    v.nz[5] * 1.6
-                }
-                NoiseType::Blue => {
-                    let d = w - v.nz[6];
-                    v.nz[6] = w;
-                    d * 0.7
-                }
-                NoiseType::Violet => {
-                    let d1 = w - v.nz[6];
-                    v.nz[6] = w;
-                    let d2 = d1 - v.nz[7];
-                    v.nz[7] = d1;
-                    d2 * 0.4
-                }
-                NoiseType::Dust => {
-                    if (w.abs() * 0.5 + 0.5) > 0.9985 {
-                        w.signum() * (0.3 + 0.7 * hash01(v.rnd >> 3))
-                    } else {
-                        0.0
-                    }
-                }
-                NoiseType::Vinyl => {
-                    if (w.abs() * 0.5 + 0.5) > 0.9992 {
-                        v.nz[5] = w.signum() * (0.3 + 0.7 * w.abs());
-                    } else {
-                        v.nz[5] *= 0.6;
-                    }
-                    v.nz[3] = (v.nz[3] + 0.02 * w) / 1.02;
-                    v.nz[4] += 0.35 * (w - v.nz[4]);
-                    v.nz[5] * 1.2 + v.nz[3] * 1.4 + (w - v.nz[4]) * 0.08
-                }
-                NoiseType::Tape => {
-                    v.nz[4] += 0.5 * (w - v.nz[4]); // low-pass ~ 8 kHz
-                    v.nz[8] += 0.08 * (v.nz[4] - v.nz[8]); // slow part, subtracted -> band-pass
-                    (v.nz[4] - v.nz[8]) * 1.1
-                }
-                NoiseType::Wind => {
-                    // slow random gusts through a low-pass
-                    if v.rnd & 0xFFF == 0 {
-                        v.nz[9] = hash01(v.rnd >> 5);
-                    }
-                    // state may be left over from another noise type after a live switch: keep it in range
-                    v.nz[9] = v.nz[9].clamp(0.0, 1.0);
-                    v.nz[8] = (v.nz[8] + 0.0004 * (v.nz[9] - v.nz[8])).clamp(0.0, 1.0);
-                    v.nz[3] = ((v.nz[3] + 0.02 * w) / 1.02).clamp(-4.0, 4.0);
-                    v.nz[4] += (0.01 + 0.08 * v.nz[8]) * (v.nz[3] * 6.0 - v.nz[4]);
-                    v.nz[4] = v.nz[4].clamp(-30.0, 30.0);
-                    v.nz[4] * (0.5 + 1.5 * v.nz[8])
-                }
-                NoiseType::Digital => {
-                    v.nz[6] += 1.0;
-                    if v.nz[6] >= 6.0 {
-                        v.nz[6] = 0.0;
-                        v.nz[7] = w;
-                    }
-                    v.nz[7]
-                }
-                NoiseType::None => 0.0,
-                NoiseType::Sample => {
-                    if let Some(sm) = p.sample.as_ref().filter(|_| v.nplaying) {
-                        let len = sm.data.len() as f32;
-                        let i = v.nph as usize;
-                        let fr = v.nph - i as f32;
-                        let a = sm.data[i.min(sm.data.len() - 1)];
-                        let b = sm.data[(i + 1).min(sm.data.len() - 1)];
-                        let out = a + (b - a) * fr;
-                        v.nph += nz_rate;
-                        if v.nph >= len {
-                            if p.noise_loop {
-                                v.nph -= len;
-                            } else {
-                                v.nplaying = false;
-                            }
+            let x = if p.noise_type == NoiseType::Sample {
+                if let Some(sm) = p.sample.as_ref().filter(|_| v.nplaying) {
+                    let len = sm.data.len() as f32;
+                    let i = v.nph as usize;
+                    let fr = v.nph - i as f32;
+                    let a = sm.data[i.min(sm.data.len() - 1)];
+                    let b = sm.data[(i + 1).min(sm.data.len() - 1)];
+                    let out = a + (b - a) * fr;
+                    v.nph += nz_rate;
+                    if v.nph >= len {
+                        if p.noise_loop {
+                            v.nph -= len;
+                        } else {
+                            v.nplaying = false;
                         }
-                        out * 1.4
-                    } else {
-                        0.0
                     }
+                    out * 1.4
+                } else {
+                    0.0
                 }
+            } else if (nz_rate - 1.0).abs() < 1e-4 {
+                gen_noise(p.noise_type, v)
+            } else {
+                // pitched noise: the generator runs at `nz_rate` times the sample rate and is read
+                // back with interpolation, so bend, key tracking and the PITCH knob move it up/down
+                v.nzph += nz_rate;
+                let mut steps = 0;
+                while v.nzph >= 1.0 && steps < 16 {
+                    v.nzph -= 1.0;
+                    v.nzv = [v.nzv[1], gen_noise(p.noise_type, v)];
+                    steps += 1;
+                }
+                v.nzph = v.nzph.min(1.0);
+                v.nzv[0] + (v.nzv[1] - v.nzv[0]) * v.nzph
             };
             let nz = x * noise_level * 0.5;
             let pan = (p.noise_pan + md[13]).clamp(-1.0, 1.0);
@@ -2389,6 +2427,8 @@ impl Engine {
                 new.dec = old.dec.clone();
                 new.fprev = old.fprev;
                 new.nz = old.nz;
+                new.nzph = old.nzph;
+                new.nzv = old.nzv;
                 new.fl[0].clone_from(&old.fl[0]);
                 new.fl[1].clone_from(&old.fl[1]);
                 new.lfo_s = old.lfo_s;
@@ -2488,6 +2528,8 @@ impl Engine {
         }
         if !(mono && was_sounding) {
             v.nz = [0.0; 10];
+            v.nzph = 0.0;
+            v.nzv = [0.0; 2];
             v.lfo_s = [0.0; NLFO];
         }
         v.chaos = [crate::chaos::Chaos::idle(); NLFO];
