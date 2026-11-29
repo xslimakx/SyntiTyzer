@@ -1,3 +1,14 @@
+# SyntiTyzer v1.1.3
+
+**No more clicks between notes**
+- The cause: when a new note took over a voice that was still sounding (Mono and Legato after you let go of a key, a note pressed again, a stolen voice in Poly), the old note was frozen at its last sample and dropped to zero in a few milliseconds while the new one started from scratch. That left a small dip and a step in the wave, heard as a click. Hollow Flute (Legato) showed it on every detached note, the mono basses on every note.
+- Now the old note keeps playing in a spare slot and fades out over 5 ms while the new one fades in. In Mono / Legato the oscillators, sub, noise and filters simply carry on from the old note, so both sides of the cross-fade are the same sound and the change is seamless. Samples and grains still start from the beginning. Several keys at the same moment in Mono no longer leave a short ghost of the skipped notes.
+- Filter envelopes ("snappy" plucks and stabs): the cutoff used to move in 16-sample steps, which buzzed or clicked on fast envelopes. It now follows the envelope every 4 samples.
+- The volume destination of the matrix moves smoothly instead of in steps.
+- A logarithmic release curve no longer ends with a jump to silence (the note used to stop while still at a few percent). A logarithmic attack curve gets a 2 ms fade-in, so it does not jump on its first sample either.
+- Legato with glide off: the pitch now bends within about a millisecond instead of jumping inside a wave.
+- I checked all 150 factory presets in Poly, Mono and Legato: legato lines, detached notes, fast repeats, chords and more notes than voices.
+
 # SyntiTyzer v1.1.2
 
 **No more crackling on loud chords**

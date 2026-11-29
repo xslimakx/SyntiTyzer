@@ -14,6 +14,14 @@ use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 
 pub const VOICES: usize = 16;
+/// Extra voice slots for notes that are being faded out after a new note took their place.
+const TAILS: usize = 16;
+/// Cross-fade time when a sounding voice is re-used (mono / legato retrigger, poly voice stealing).
+const XFADE_S: f32 = 0.005;
+/// Samples between filter coefficient updates while the cutoff sweeps fast.
+const SWEEP_STEP: usize = 4;
+/// Fade-in of a note that starts from silence (only matters for very steep attack curves).
+const FADEIN_S: f32 = 0.002;
 const K: usize = 16; // control-rate block
 const DSTS: usize = 64;
 const MAX_UNI: usize = 16;
@@ -731,7 +739,9 @@ impl Env {
                 self.lvl *= p.r_coef;
                 let u = (self.lvl / self.rl0).clamp(0.0, 1.0);
                 self.out = self.ro0 * if p.kr == 1.0 { u } else { u.powf(p.kr) };
-                if self.lvl < 1e-5 || self.out < 1e-5 {
+                // end on the audible level: with a steep (log) release curve the internal level
+                // is long past 1e-5 while the output is still at a few percent
+                if self.out < 1e-5 || self.lvl < 1e-30 {
                     self.lvl = 0.0;
                     self.out = 0.0;
                     self.stage = 0;
@@ -885,10 +895,13 @@ struct Voice {
     chaos: [crate::chaos::Chaos; NLFO],
     last_lfo: [f32; NLFO],
     fl: [Fst; 2],
-    /// de-click on retrigger: the old output level decays away while the new note fades in
-    dc: [f32; 2],
-    last: [f32; 2],
+    /// fade-in gain position of a new note (0..1, smoothstep), per-sample step `fade_inc`
     fade: f32,
+    fade_inc: f32,
+    /// output gain of the previous control block, to ramp between blocks
+    lvg: f32,
+    /// a voice that was taken over by a new note: it keeps playing and fades out (`tail` 1 -> 0)
+    tail: f32,
 }
 
 impl Voice {
@@ -920,9 +933,10 @@ impl Voice {
             fmn: 0x1234_5679,
             dec: [OsDec::new(), OsDec::new(), OsDec::new()],
             fprev: [0.0; 2],
-            dc: [0.0; 2],
-            last: [0.0; 2],
             fade: 1.0,
+            fade_inc: 0.0,
+            lvg: -1.0,
+            tail: 0.0,
             nz: [0.0; 10],
             nph: 0.0,
             nplaying: false,
@@ -1328,6 +1342,11 @@ pub fn src_bipolar(s: ModSrc) -> bool {
 
 /// Value of one matrix slot (curve, polarity, amount and aux scaling applied).
 #[inline]
+/// Sources that move every sample (the envelopes), as opposed to the per-block ones.
+fn env_src(s: ModSrc) -> bool {
+    matches!(s, ModSrc::Env1 | ModSrc::Env2 | ModSrc::Env3 | ModSrc::Env4)
+}
+
 pub fn slot_value(sl: &SlotP, src: impl Fn(ModSrc) -> f32) -> f32 {
     let mut x = src(sl.src);
     if sl.uni && src_bipolar(sl.src) {
@@ -1369,8 +1388,7 @@ fn chaos_kind(sh: LfoShape) -> Option<i8> {
 fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mut [f32]) {
     let m = out_l.len();
     let fs = c.fs;
-    let dc_coef = (-1.0 / (0.004 * fs)).exp();
-    let fade_inc = 1.0 / (0.003 * fs);
+    let tail_inc = 1.0 / (XFADE_S * fs);
     // glide
     v.freq += (v.tfreq - v.freq) * c.glide_coef;
     v.t += m as f32 / fs;
@@ -1623,6 +1641,9 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
     let sub_inc = sub_inc.clamp(0.0, 0.49);
     let comb_len = v.fl[0].comb[0].len();
     let mut fcs: [Option<FilRun>; 2] = [None, None];
+    // an envelope on the cutoff (a filter "snap") would move in 16-sample stair steps and buzz:
+    // such cutoffs are worked out again every few samples from the envelopes' current values
+    let mut sweep: [Option<(f32, f32, f32)>; 2] = [None, None]; // (cutoff without the slots, res, last md)
     for fi in 0..2 {
         let fp = &p.fl[fi];
         if !fp.on {
@@ -1634,6 +1655,9 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
         let mix = (fp.mix + md[i_mix]).clamp(0.0, 1.0);
         let shift = 2f32.powf(md[i_cut] * 6.0 + fp.keytrack * (v.note as f32 - 60.0) / 12.0);
         let fc = (fp.cutoff * shift).clamp(20.0, (0.45 * fs).min(20000.0));
+        if fp.ty != FilterType::Custom && m > SWEEP_STEP && p.slots.iter().any(|sl| sl.dst as usize == i_cut && sl.amount != 0.0 && (env_src(sl.src) || env_src(sl.aux))) {
+            sweep[fi] = Some((fp.cutoff * 2f32.powf(fp.keytrack * (v.note as f32 - 60.0) / 12.0), res, md[i_cut]));
+        }
         let mut co = filter_coefs(fp.ty, fc, res, fs, comb_len);
         if fp.ty == FilterType::Custom {
             let (i_pg, i_pq) = if fi == 0 { (60, 61) } else { (62, 63) };
@@ -1648,6 +1672,10 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
     }
     let vol = (1.0 + md[14]).clamp(0.0, 2.0);
     let vg = (0.25 + 0.75 * v.vel) * vol;
+    // the volume destination moves per block too: ramp it across the block
+    let vg0 = if v.lvg >= 0.0 { v.lvg } else { vg };
+    v.lvg = vg;
+    let vg_step = (vg - vg0) / m as f32;
     let sub_pan = (p.sub_pan + md[13]).clamp(-1.0, 1.0);
     let (sub_l, sub_r) = (1.0 - sub_pan.max(0.0), 1.0 + sub_pan.min(0.0));
     // noise sample playback rate
@@ -2070,6 +2098,25 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
         }
 
         // filters (parallel, or filter 1 feeding filter 2)
+        if s > 0 && s % SWEEP_STEP == 0 {
+            for fi in 0..2 {
+                let Some((base, res, last)) = sweep[fi] else { continue };
+                let i_cut = if fi == 0 { 9 } else { 44 };
+                let mut mc = 0.0;
+                for sl in p.slots.iter() {
+                    if sl.dst as usize == i_cut && sl.src != ModSrc::None && sl.amount != 0.0 {
+                        mc += slot_value(sl, |x| src(x, v));
+                    }
+                }
+                if (mc - last).abs() * 6.0 > 0.01 {
+                    if let Some(fr) = fcs[fi].as_mut() {
+                        let fc = (base * 2f32.powf(mc * 6.0)).clamp(20.0, (0.45 * fs).min(20000.0));
+                        fr.co = filter_coefs(p.fl[fi].ty, fc, res, fs, comb_len);
+                        sweep[fi] = Some((base, res, mc));
+                    }
+                }
+            }
+        }
         let mut f = [0.0f32; 2];
         for fi in 0..2 {
             let Some(fr) = &fcs[fi] else { continue };
@@ -2101,16 +2148,27 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
         v.env[1].tick(&p.env[1]);
         v.env[2].tick(&p.env[2]);
         v.env[3].tick(&p.env[3]);
-        let ga = amp * vg;
+        let ga = amp * (vg0 + vg_step * (s + 1) as f32);
         if v.fade < 1.0 {
-            v.fade = (v.fade + fade_inc).min(1.0);
+            v.fade = (v.fade + v.fade_inc).min(1.0);
         }
-        let fg = v.fade * v.fade * (3.0 - 2.0 * v.fade);
-        let ol = (f[0] + dr[0]) * ga * fg + v.dc[0];
-        let or = (f[1] + dr[1]) * ga * fg + v.dc[1];
-        v.dc[0] *= dc_coef;
-        v.dc[1] *= dc_coef;
-        v.last = [ol, or];
+        let mut fg = v.fade * v.fade * (3.0 - 2.0 * v.fade);
+        if v.tail != 0.0 {
+            // the outgoing note of a take-over: the exact complement of the new note's fade-in;
+            // once faded it stays silent (-1) until the slot is used again
+            if v.tail > 0.0 {
+                v.tail -= tail_inc;
+            }
+            if v.tail <= 0.0 {
+                v.tail = -1.0;
+                v.active = false;
+                fg = 0.0;
+            } else {
+                fg *= v.tail * v.tail * (3.0 - 2.0 * v.tail);
+            }
+        }
+        let ol = (f[0] + dr[0]) * ga * fg;
+        let or = (f[1] + dr[1]) * ga * fg;
         out_l[s] += ol;
         out_r[s] += or;
     }
@@ -2169,7 +2227,7 @@ impl Engine {
         Self {
             fs,
             comb_len,
-            voices: vec![Voice::new(comb_len); VOICES],
+            voices: vec![Voice::new(comb_len); VOICES + TAILS],
             patch,
             glfo_ph: [0.0; NLFO],
             glfo_s: [0.0; NLFO],
@@ -2299,15 +2357,69 @@ impl Engine {
             self.counter += 1;
             self.counter
         };
+        let fs = self.fs;
+        let was_sounding = self.voices[idx].active;
+        // Mono / Legato: one voice plays a line, so its sound can simply carry on
+        let mono = self.patch.vmode != VoiceMode::Poly;
+        // a note that has only just started (several keys in the same instant, a fast run) is
+        // simply replaced: it is still almost silent, and its predecessor is still fading out
+        let in_place = was_sounding && self.voices[idx].fade < 0.25;
+        if was_sounding && !in_place {
+            // the old note keeps playing in a spare slot and fades out while the new one fades in,
+            // so nothing is cut off mid-wave
+            let t = (VOICES..self.voices.len())
+                .find(|&k| !self.voices[k].active)
+                .unwrap_or_else(|| (VOICES..self.voices.len()).min_by(|&a, &b| self.voices[a].tail.total_cmp(&self.voices[b].tail)).unwrap_or(VOICES));
+            self.voices.swap(idx, t);
+            let (lo, hi) = self.voices.split_at_mut(VOICES);
+            let (new, old) = (&mut lo[idx], &mut hi[t - VOICES]);
+            old.key_down = false;
+            old.tail = 1.0;
+            // the new note starts from the level the old one had (the envelopes carry on)
+            new.env = old.env;
+            if mono {
+                // one voice playing a line: carry the oscillator, filter and noise state over, so
+                // the two sides of the cross-fade are the same sound and it is inaudible
+                new.ph = old.ph;
+                new.sph = old.sph;
+                new.sdir = old.sdir;
+                new.sub_ph = old.sub_ph;
+                new.prev = old.prev;
+                new.mlast = old.mlast;
+                new.dec = old.dec.clone();
+                new.fprev = old.fprev;
+                new.nz = old.nz;
+                new.fl[0].clone_from(&old.fl[0]);
+                new.fl[1].clone_from(&old.fl[1]);
+                new.lfo_s = old.lfo_s;
+                new.lvg = old.lvg;
+            } else {
+                new.lvg = -1.0;
+                new.fl[0].clear();
+                new.fl[1].clear();
+                new.dec = [OsDec::new(), OsDec::new(), OsDec::new()];
+                new.mlast = [0.0; 3];
+            }
+            new.fade = 0.0;
+            new.fade_inc = 1.0 / (XFADE_S * fs);
+        }
         let patch = &self.patch;
         let v = &mut self.voices[idx];
-        let was_sounding = v.active;
-        if was_sounding {
-            v.dc = v.last;
-            v.fade = 0.0;
-        } else {
-            v.dc = [0.0; 2];
-            v.fade = 1.0;
+        // keep the oscillators running only where that is the same sound: free-running phase
+        // (random start) on wave oscillators; samples and grains always start again
+        let keep_phase = |o: usize| mono && was_sounding && patch.osc[o].rand > 0.0 && matches!(patch.osc[o].mode, OscMode::Wavetable | OscMode::Spectral);
+        if !was_sounding {
+            // a very steep (log) attack curve jumps on its first sample: a 2 ms fade-in hides it
+            if patch.env[0].ka < 1.0 {
+                v.fade = 0.0;
+                v.fade_inc = 1.0 / (FADEIN_S * fs);
+            } else {
+                v.fade = 1.0;
+            }
+        }
+        v.tail = 0.0;
+        if !was_sounding {
+            v.lvg = -1.0;
         }
         v.active = true;
         v.key_down = true;
@@ -2337,6 +2449,9 @@ impl Engine {
                     v.mroot[o] = 0.0;
                 }
             }
+            if keep_phase(o) {
+                continue;
+            }
             for j in 0..MAX_UNI {
                 v.ph[o][j] = (patch.osc[o].phase + patch.osc[o].rand * phases[o * MAX_UNI + j]).fract();
                 v.sdir[o][j] = 1.0;
@@ -2354,7 +2469,9 @@ impl Engine {
                 };
             }
         }
-        v.sub_ph = 0.0;
+        if !(mono && was_sounding) {
+            v.sub_ph = 0.0;
+        }
         v.grains = [[Grain::default(); GN]; 3];
         v.gtimer = [0.0; 3];
         for (i, e) in v.env.iter_mut().enumerate() {
@@ -2369,8 +2486,10 @@ impl Engine {
             v.dec = [OsDec::new(), OsDec::new(), OsDec::new()];
             v.mlast = [0.0; 3];
         }
-        v.nz = [0.0; 10];
-        v.lfo_s = [0.0; NLFO];
+        if !(mono && was_sounding) {
+            v.nz = [0.0; 10];
+            v.lfo_s = [0.0; NLFO];
+        }
         v.chaos = [crate::chaos::Chaos::idle(); NLFO];
         if let Some(sm) = patch.sample.as_ref() {
             v.nph = ((patch.noise_phase + patch.noise_rand * r3).fract() * sm.data.len() as f32).min(sm.data.len() as f32 - 1.0);
@@ -2560,7 +2679,7 @@ impl Engine {
     }
 
     pub fn active_voices(&self) -> usize {
-        self.voices.iter().filter(|v| v.active).count()
+        self.voices.iter().filter(|v| v.active && v.tail == 0.0).count()
     }
 
     // ---- arpeggiator
@@ -2897,7 +3016,9 @@ impl Engine {
             }
             self.glfo_out = glfo;
             let tau = (self.patch.glide_ms * 0.001 / 3.0).max(1e-4);
-            let glide_coef = if self.patch.glide_ms <= 0.6 { 1.0 } else { 1.0 - (-(m as f32) / (fs * tau)).exp() };
+            // with glide off a legato pitch change still takes ~1 ms, so the wave bends instead of kinking
+            let tau = if self.patch.glide_ms <= 0.6 { 0.0004 } else { tau };
+            let glide_coef = 1.0 - (-(m as f32) / (fs * tau)).exp();
             self.clip_lane_s += (self.clip_lane_t - self.clip_lane_s) * (1.0 - (-(m as f32) / (fs * 0.008)).exp());
             let ctx = Ctx { lane: self.clip_lane_s, fs, bend: self.bend_norm * self.patch.bend, modwheel: self.modwheel, aftertouch: self.aftertouch, glfo, bpm: self.bpm, glide_coef, tune: 2f32.powf(self.patch.tune / 1200.0) };
             for v in self.voices.iter_mut() {
@@ -2938,5 +3059,128 @@ mod uni_tests {
         // Exp keeps the inner voices closer to the centre than Linear, Inv pushes them out
         let (l, e, i) = (uni_offset(UniMode::Linear, 3, 8, 0), uni_offset(UniMode::Exp, 3, 8, 0), uni_offset(UniMode::Inv, 3, 8, 0));
         assert!(e.abs() < l.abs() && i.abs() > l.abs());
+    }
+}
+
+#[cfg(test)]
+mod click_tests {
+    use super::*;
+    use crate::SynthParams;
+    use nih_plug::prelude::*;
+
+    fn engine(vals: &[(&str, f32)]) -> Engine {
+        let fs = 48000.0;
+        let p = SynthParams::default();
+        let map = p.param_map();
+        for (id, v) in vals {
+            let (_, ptr, _) = map.iter().find(|(i, _, _)| i == id).unwrap_or_else(|| panic!("no param {id}"));
+            unsafe { ptr.set_normalized_value(ptr.preview_normalized(*v)) };
+        }
+        Engine::new(fs, Patch::read(&p, fs))
+    }
+
+    /// Plays `ev` = (sample, note, on) and returns the left channel.
+    fn play(e: &mut Engine, ev: &[(usize, u8, bool)], len: usize) -> Vec<f32> {
+        let mut out = vec![0.0f32; len];
+        let mut pos = 0;
+        let mut k = 0;
+        while pos < len {
+            while k < ev.len() && ev[k].0 <= pos {
+                if ev[k].2 {
+                    e.note_on(ev[k].1, 0.8);
+                } else {
+                    e.note_off(ev[k].1);
+                }
+                k += 1;
+            }
+            let end = ev.get(k).map_or(len, |x| x.0.min(len)).max(pos + 1).min(pos + 64).min(len);
+            let mut r = vec![0.0f32; end - pos];
+            e.process(&mut out[pos..end], &mut r);
+            pos = end;
+        }
+        out
+    }
+
+    /// Largest jump of the slope (second difference) in `x[a..b]`.
+    fn kink(x: &[f32], a: usize, b: usize) -> f32 {
+        (a.max(2)..b).map(|i| (x[i] - 2.0 * x[i - 1] + x[i - 2]).abs()).fold(0.0, f32::max)
+    }
+
+    /// The second difference around each event stays at the level of the steady note.
+    fn assert_smooth(x: &[f32], at: &[usize], what: &str) {
+        for &t in at {
+            // the steadier of the notes before and after (a higher note bends more per sample)
+            let steady = kink(x, t - 1500, t - 60).max(kink(x, t + 2500, t + 6000)).max(1e-4);
+            let k = kink(x, t - 50, t + 1500);
+            assert!(k < 2.5 * steady, "{what}: click at {t}: {k} vs steady {steady}");
+        }
+    }
+
+    const SINE: [(&str, f32); 3] = [("a_pos", 0.0), ("e1_r", 300.0), ("fl_on", 0.0)];
+
+    #[test]
+    fn mono_and_legato_note_changes_do_not_click() {
+        for vm in [1.0, 2.0] {
+            for rn in [0.0, 1.0] {
+                for gl in [0.0, 50.0] {
+                    let mut v = SINE.to_vec();
+                    v.extend([("vm", vm), ("a_rn", rn), ("gl", gl), ("sub_on", 1.0), ("sub_lv", 0.5)]);
+                    let mut e = engine(&v);
+                    // detached (release still sounding), overlapping, same key again, chord at once
+                    let ev = [(100, 60, true), (9000, 60, false), (10000, 67, true), (18000, 64, true), (19000, 67, false), (27000, 64, false), (27500, 64, true), (36000, 48, true), (36000, 55, true), (36000, 72, true)];
+                    let x = play(&mut e, &ev, 46000);
+                    // Legato without glide bends the pitch of the running wave within about a
+                    // millisecond: the slope changes there by design, so only the re-attacks are checked
+                    let at: &[usize] = if vm == 2.0 && gl == 0.0 { &[10000, 27500] } else { &[10000, 18000, 19000, 27500, 36000] };
+                    assert_smooth(&x, at, &format!("vm {vm} rand {rn} glide {gl}"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn stolen_poly_voices_fade_out() {
+        let mut v = SINE.to_vec();
+        v.extend([("pc", 2.0), ("e1_r", 2000.0)]);
+        let mut e = engine(&v);
+        let ev = [(100, 60, true), (3000, 64, true), (12000, 67, true), (12000, 60, false), (20000, 72, true), (20000, 76, true)];
+        let x = play(&mut e, &ev, 30000);
+        assert_smooth(&x, &[12000, 20000], "voice stealing");
+    }
+
+    #[test]
+    fn log_release_curve_ends_without_a_step() {
+        let mut v = SINE.to_vec();
+        v.extend([("e1_r", 60.0), ("e1_rc", -1.0), ("e1_ac", -1.0)]);
+        let mut e = engine(&v);
+        let x = play(&mut e, &[(100, 69, true), (8000, 69, false)], 48000);
+        let steady = kink(&x, 2000, 6000);
+        // after the note: no sample-to-sample jump bigger than the note's own steepest slope change
+        let tail = kink(&x, 8000, 48000);
+        assert!(tail < 1.15 * steady, "release end: {tail} vs {steady}");
+        assert!(x[40000..].iter().all(|v| v.abs() < 1e-4));
+        // the onset of a log attack is faded in
+        assert!(kink(&x, 100, 400) < 2.5 * steady, "log attack onset");
+    }
+
+    #[test]
+    fn fast_filter_envelope_does_not_buzz() {
+        // a 1 ms filter envelope sweeping 3.6 octaves: rendered in the normal 16-sample control
+        // blocks it has to stay close to the same sound computed with a fresh cutoff every sample
+        let v = [("a_pos", 0.5), ("a_rn", 0.0), ("fl_cut", 300.0), ("fl_res", 0.5), ("e2_a", 1.0), ("e2_d", 120.0), ("e2_s", 0.0), ("ms_1", 1.0), ("md_1", 9.0), ("ma_1", 0.6)];
+        let mut e = engine(&v);
+        let x = play(&mut e, &[(0, 48, true)], 4000);
+        let mut e2 = engine(&v);
+        let mut y = vec![0.0f32; 4000];
+        e2.note_on(48, 0.8);
+        for i in 0..4000 {
+            let mut r = [0.0f32];
+            e2.process(&mut y[i..i + 1], &mut r);
+        }
+        let err: f32 = (0..1500).map(|i| (x[i] - y[i]).powi(2)).sum();
+        let sig: f32 = (0..1500).map(|i| y[i].powi(2)).sum();
+        let db = 10.0 * (err / sig).log10();
+        // (16-sample stair steps: about -34 dB)
+        assert!(db < -38.0, "zipper: {db:.1} dB from the smooth sweep");
     }
 }
