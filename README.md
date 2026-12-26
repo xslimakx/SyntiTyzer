@@ -47,7 +47,9 @@ A Serum-style wavetable synthesizer with a black / grey / white design where eve
 
 ![Custom point filter](docs/img/filter_points.png)
 
-**Drag and drop:** drop a `.wav` onto OSC A / OSC B to load it as a wavetable, onto the SUB/NOISE panel to use it as a noise sample, drop a `.nyp` file anywhere to load a preset, a `.theme` file to add a theme, or a PNG / JPG onto a module to use it as that module's picture. Dropped files are also copied into your library folders (works on Linux/X11, Windows and macOS hosts that pass file drops to plugins).
+**Audio files:** WAV, FLAC, MP3, OGG Vorbis, AIFF, M4A / AAC / ALAC, CAF and MKA load everywhere a sound is loaded (wavetable, sample, granular, noise, impulse response, SFZ).
+
+**Drag and drop:** drop an audio file onto the top, middle or bottom of an oscillator to load it as a wavetable, sample or granular source, onto the SUB/NOISE panel to use it as a noise sample, drop a `.nyp` file anywhere to load a preset, a `.theme` file to add a theme, or a PNG / JPG onto a module to use it as that module's picture. Dropped files are also copied into your library folders (works on Linux/X11, Windows and macOS hosts that pass file drops to plugins).
 
 User data: `~/.config/SyntiTyzer/{Presets,Tables,Noises,Packs,Themes}` (Windows: `%APPDATA%\SyntiTyzer\…`, macOS: `~/Library/Application Support/SyntiTyzer/…`; an old `NyashkSynth` folder is moved over automatically). The 150 **factory presets are compiled into the plugin**, so they are not files: you cannot delete them, but the preset browser has a **HIDE** button (and **RESTORE**) to remove the ones you do not want from the list. Your own presets are plain `.nyp` files in `Presets/` and can be deleted with the DELETE button or in your file manager.
 
@@ -87,7 +89,7 @@ cargo run --release -p nyashksynth --features standalone   # standalone test app
 
 ## License
 
-[MIT](LICENSE). Note: compiled `.vst3` builds link GPLv3 `vst3-sys` bindings (via NIH-plug), so GPLv3 terms apply when you distribute compiled binaries. Crates in `vendor/` keep their own licenses.
+[MIT](LICENSE). Note: compiled `.vst3` builds link GPLv3 `vst3-sys` bindings (via NIH-plug), so GPLv3 terms apply when you distribute compiled binaries. Crates in `vendor/` keep their own licenses. Audio decoding uses [Symphonia](https://github.com/pdeljanov/Symphonia) (MPL-2.0).
 
 Part of the Nyashk plugins family: [NyashkTune](https://github.com/xslimakx/NyashkTune) · [NyashkOpto](https://github.com/xslimakx/NyashkOpto)
 

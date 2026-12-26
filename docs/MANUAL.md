@@ -81,8 +81,9 @@ The reverb has algorithms Plate, Vintage, Nitrous, Basin and **Convolve** (press
 Choose **Sample** in the mode box of an oscillator (next to ON).
 
 1. Drag the start / end markers on the waveform, or use the **START / END** knobs (both can be modulated, so you can scan through a sample).
-2. **LOAD SAMPLE** opens the sample browser (your `Noises` folder); you can also drop a `.wav` on the oscillator. The first 4 seconds are used.
-3. **One-shot / Loop / Ping-pong**; **XFADE** crossfades the loop seam.
+2. **LOAD SAMPLE** opens the sample browser (your `Noises` folder); you can also drop an audio file on the oscillator (WAV, FLAC, MP3, OGG Vorbis, AIFF, M4A / AAC / ALAC, CAF, MKA; Opus is not supported). The first 20 seconds are used. While you drag a file over the window, every oscillator shows three targets: **WAVETABLE**, **SAMPLE** and **GRANULAR**.
+3. **One-shot / Loop / Ping-pong**; **XFADE** crossfades the loop seam. **L.START / L.END** set the loop points inside START..END, so the attack plays once and only the middle repeats. Drag them in the lower half of the waveform; the matrix can modulate them.
+   **Slices**: choose *Transients* (SENS sets how many) or 4 / 8 / 16 / 32 equal parts. Middle C plays slice 1, each key above the next one, at the recorded pitch (ROOT, OCT, SEMI and FINE still apply).
 4. **ROOT** shifts the pitch the sample was recorded at. A sample plays at its original speed on middle C, follows the keyboard, OCT / SEMI / FINE and unison.
 5. Sample oscillators go through the same filters, envelopes and FX as wavetable ones.
 
@@ -94,6 +95,13 @@ Choose **Granular** in the mode box. The oscillator plays a cloud of short grain
 
 * **POS** where in the sample the grains start; modulate it with an LFO or envelope to scan through the sample. The marker on the waveform shows it (drag it), the shaded band is the **SPRAY** range.
 * **SIZE** grain length (5-500 ms), **DENSITY** grains per second (up to 256), **SPRAY** random spread of the grain positions.
+* **SCAN** moves the position by itself, starting at POS on every note: 1x is the speed of the recording, negative goes backwards, 0 keeps it still.
+* **PITCH** transposes the grains, **P.RAND** gives every grain its own random pitch, **REVERSE** is the share of grains played backwards.
+* **JITTER** makes the timing uneven (less buzz), **WIDTH** scatters the grains in stereo.
+* **WINDOW** and **SKEW** shape the grain envelope: 100% is a soft bell, lower values flatten the top; SKEW moves the peak towards the start or the end.
+* **UNISON** and **DETUNE** work on grains too: the unison voices share the cloud.
+* The matrix can modulate SCAN, SPRAY, PITCH, P.RAND, WINDOW, SKEW and WIDTH (drag a source onto the knob). Macros can be modulated as well.
+* While a note sounds, the waveform shows the grains where they are reading.
 * Grains play at the key pitch (ROOT shifts it). Overall level is kept steady when you raise density.
 
 ## 8. Arpeggiator pattern editor

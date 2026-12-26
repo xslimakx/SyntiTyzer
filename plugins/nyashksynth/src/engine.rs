@@ -23,7 +23,9 @@ const SWEEP_STEP: usize = 4;
 /// Fade-in of a note that starts from silence (only matters for very steep attack curves).
 const FADEIN_S: f32 = 0.002;
 const K: usize = 16; // control-rate block
-const DSTS: usize = 64;
+const DSTS: usize = 99;
+/// Destinations per oscillator that belong to the grain controls (from `AGScan` on).
+const GRAIN_DSTS: usize = 7;
 const MAX_UNI: usize = 16;
 
 // ---------------------------------------------------------------- patch snapshot
@@ -59,6 +61,10 @@ pub struct OscP {
     pub s_end: f32,
     pub s_loop: SampleLoop,
     pub s_xfade: f32,
+    pub s_lstart: f32,
+    pub s_lend: f32,
+    pub s_slice: crate::params::SampleSlice,
+    pub s_sens: f32,
     pub s_root: f32,
     pub sp_tilt: f32,
     pub sp_shift: f32,
@@ -66,6 +72,14 @@ pub struct OscP {
     pub g_size: f32,
     pub g_dens: f32,
     pub g_spray: f32,
+    pub g_scan: f32,
+    pub g_pitch: f32,
+    pub g_prand: f32,
+    pub g_width: f32,
+    pub g_rev: f32,
+    pub g_win: f32,
+    pub g_skew: f32,
+    pub g_jit: f32,
     pub sample: Option<Arc<NSample>>,
     pub multi: Option<Arc<crate::sample::MultiS>>,
 }
@@ -226,6 +240,10 @@ fn osc_read(o: &OscParams, tbl: Arc<Table>, sample: Option<Arc<NSample>>, multi:
         s_end: o.s_end.value(),
         s_loop: o.s_loop.value(),
         s_xfade: o.s_xfade.value(),
+        s_lstart: o.s_lstart.value(),
+        s_lend: o.s_lend.value(),
+        s_slice: o.s_slice.value(),
+        s_sens: o.s_sens.value(),
         s_root: o.s_root.value() as f32,
         sp_tilt: o.sp_tilt.value(),
         sp_shift: o.sp_shift.value(),
@@ -233,6 +251,14 @@ fn osc_read(o: &OscParams, tbl: Arc<Table>, sample: Option<Arc<NSample>>, multi:
         g_size: o.g_size.value(),
         g_dens: o.g_dens.value(),
         g_spray: o.g_spray.value(),
+        g_scan: o.g_scan.value(),
+        g_pitch: o.g_pitch.value(),
+        g_prand: o.g_prand.value(),
+        g_width: o.g_width.value(),
+        g_rev: o.g_rev.value(),
+        g_win: o.g_win.value(),
+        g_skew: o.g_skew.value(),
+        g_jit: o.g_jit.value(),
         sample,
         multi,
         on: o.on.value(),
@@ -960,9 +986,18 @@ struct Voice {
     t: f32,
     env: [Env; NENV],
     ph: [[f32; MAX_UNI]; 3],
-    sp: [[f32; MAX_UNI]; 3],
+    sp: [[f64; MAX_UNI]; 3],
     grains: [[Grain; GN]; 3],
     gtimer: [f32; 3],
+    /// how far SCAN has moved the grain position, in sample frames
+    gscan: [f64; 3],
+    /// JITTER: the random length of the current gap between two grains
+    ggap: [f32; 3],
+    gcount: [u32; 3],
+    /// macro values with their own modulation applied
+    mac: [f32; NMAC],
+    /// slice mode: the part of the sample this note plays
+    slice: [Option<(f32, f32)>; 3],
     sdir: [[f32; MAX_UNI]; 3],
     sph: [[f32; SH]; 3],
     msel: [Option<Arc<NSample>>; 3],
@@ -1013,6 +1048,11 @@ impl Voice {
             sp: [[0.0; MAX_UNI]; 3],
             grains: [[Grain::default(); GN]; 3],
             gtimer: [0.0; 3],
+            gscan: [0.0; 3],
+            ggap: [1.0; 3],
+            gcount: [0; 3],
+            mac: [0.0; NMAC],
+            slice: [None; 3],
             sdir: [[1.0; MAX_UNI]; 3],
             sph: [[0.0; SH]; 3],
             msel: [None, None, None],
@@ -1061,14 +1101,61 @@ fn midi_freq(p: &Patch, n: f32) -> f32 {
 }
 
 /// Grains per voice and oscillator in Granular mode.
-const GN: usize = 48;
+pub const GN: usize = 48;
+
+/// Display state of one oscillator: (position 0..1, window level) of every grain slot, and the read head.
+#[derive(Clone, Copy)]
+pub struct OscView {
+    pub grains: [(f32, f32); GN],
+    pub head: Option<f32>,
+}
+
+impl Default for OscView {
+    fn default() -> Self {
+        Self { grains: [(0.0, 0.0); GN], head: None }
+    }
+}
 
 #[derive(Clone, Copy, Default)]
 struct Grain {
-    pos: f32,
+    /// read position in the sample (f64: long samples need the precision)
+    pos: f64,
     age: f32,
     len: f32,
+    /// negative = the grain plays backwards
     inc: f32,
+    gl: f32,
+    gr: f32,
+    /// unison voice this grain belongs to
+    uni: u8,
+}
+
+/// Grain window at phase `ph` (0..1). `amount` 1 is a soft Hann bell, lower values flatten the top
+/// and shorten the fades; `skew` moves the peak towards the start (-1) or the end (+1).
+#[inline]
+pub fn grain_window(ph: f32, amount: f32, skew: f32) -> f32 {
+    let x = if skew.abs() > 0.001 {
+        let peak = 0.5 + 0.47 * skew.clamp(-1.0, 1.0);
+        if ph < peak { ph / peak * 0.5 } else { 0.5 + (ph - peak) / (1.0 - peak) * 0.5 }
+    } else {
+        ph
+    };
+    let edge = 0.5 * (0.08 + 0.92 * amount.clamp(0.0, 1.0));
+    let d = x.min(1.0 - x).max(0.0);
+    if d >= edge {
+        1.0
+    } else {
+        0.5 - 0.5 * (std::f32::consts::PI * d / edge).cos()
+    }
+}
+
+/// xorshift step, returns 0..1
+#[inline]
+fn grain_rnd(s: &mut u32) -> f32 {
+    *s ^= *s << 13;
+    *s ^= *s >> 17;
+    *s ^= *s << 5;
+    *s as f32 / u32::MAX as f32
 }
 
 #[derive(Clone, Copy)]
@@ -1094,10 +1181,21 @@ struct OscRun {
     g_spray: f32,
     g_pos: f32,
     g_norm: f32,
+    g_scan: f32,
+    g_pitch: f32,
+    g_prand: f32,
+    g_width: f32,
+    g_rev: f32,
+    g_win: f32,
+    g_skew: f32,
+    g_jit: f32,
     s0: f32,
     s1: f32,
     sloop: SampleLoop,
     sxf: f32,
+    /// loop points inside s0..s1
+    l0: f32,
+    l1: f32,
     n: usize,
     inc: [f32; MAX_UNI],
     gl: [f32; MAX_UNI],
@@ -1108,7 +1206,7 @@ struct OscRun {
 
 impl OscRun {
     fn off() -> Self {
-        Self { on: false, mip: 0, pos: 0.0, f0: 0, ff: 0.0, wmode: WarpMode::Off, warp: 0.0, wmode2: WarpMode::Off, warp2: 0.0, smp: false, grn: false, spec: false, kn: 0, sa: [0.0; SH], sb: [0.0; SH], sdk: [0.0; SH], g_len: 1.0, g_rate: 0.0, g_spray: 0.0, g_pos: 0.0, g_norm: 1.0, s0: 0.0, s1: 1.0, sloop: SampleLoop::Loop, sxf: 0.0, n: 1, inc: [0.0; MAX_UNI], gl: [0.0; MAX_UNI], gr: [0.0; MAX_UNI], mg: [0.0; MAX_UNI] }
+        Self { on: false, mip: 0, pos: 0.0, f0: 0, ff: 0.0, wmode: WarpMode::Off, warp: 0.0, wmode2: WarpMode::Off, warp2: 0.0, smp: false, grn: false, spec: false, kn: 0, sa: [0.0; SH], sb: [0.0; SH], sdk: [0.0; SH], g_len: 1.0, g_rate: 0.0, g_spray: 0.0, g_pos: 0.0, g_norm: 1.0, g_scan: 0.0, g_pitch: 0.0, g_prand: 0.0, g_width: 0.0, g_rev: 0.0, g_win: 1.0, g_skew: 0.0, g_jit: 0.0, s0: 0.0, s1: 1.0, sloop: SampleLoop::Loop, sxf: 0.0, l0: 0.0, l1: 1.0, n: 1, inc: [0.0; MAX_UNI], gl: [0.0; MAX_UNI], gr: [0.0; MAX_UNI], mg: [0.0; MAX_UNI] }
     }
 }
 
@@ -1442,6 +1540,12 @@ fn env_src(s: ModSrc) -> bool {
     matches!(s, ModSrc::Env1 | ModSrc::Env2 | ModSrc::Env3 | ModSrc::Env4)
 }
 
+/// Index of the macro a matrix slot modulates, if it modulates one.
+fn macro_dst(sl: &SlotP) -> Option<usize> {
+    let k = (sl.dst as usize).checked_sub(ModDst::Mac1 as usize)?;
+    (k < NMAC && sl.src != ModSrc::None && sl.amount != 0.0).then_some(k)
+}
+
 pub fn slot_value(sl: &SlotP, src: impl Fn(ModSrc) -> f32) -> f32 {
     let mut x = src(sl.src);
     if sl.uni && src_bipolar(sl.src) {
@@ -1460,10 +1564,10 @@ pub fn slot_value(sl: &SlotP, src: impl Fn(ModSrc) -> f32) -> f32 {
 
 /// 4-point Hermite interpolation of a sample buffer at fractional position `pos`.
 #[inline]
-fn hermite_read(d: &[f32], pos: f32) -> f32 {
+fn hermite_read(d: &[f32], pos: f64) -> f32 {
     let n = d.len();
     let i = pos as usize;
-    let f = pos - i as f32;
+    let f = (pos - i as f64) as f32;
     let g = |k: isize| d[((i as isize + k).clamp(0, n as isize - 1)) as usize];
     let (ym, y0, y1, y2) = (g(-1), g(0), g(1), g(2));
     let c1 = 0.5 * (y1 - ym);
@@ -1546,7 +1650,7 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
         };
     }
     v.last_lfo = lfo;
-    let src = |s: ModSrc, v: &Voice| -> f32 {
+    let src_with = |s: ModSrc, v: &Voice, mac: &[f32; NMAC]| -> f32 {
         match s {
             ModSrc::None => 0.0,
             ModSrc::Env2 => v.env[1].out,
@@ -1560,19 +1664,19 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
             ModSrc::Lfo7 => lfo[6],
             ModSrc::Lfo8 => lfo[7],
             ModSrc::Env4 => v.env[3].out,
-            ModSrc::Macro5 => p.macros[4],
-            ModSrc::Macro6 => p.macros[5],
-            ModSrc::Macro7 => p.macros[6],
-            ModSrc::Macro8 => p.macros[7],
+            ModSrc::Macro5 => mac[4],
+            ModSrc::Macro6 => mac[5],
+            ModSrc::Macro7 => mac[6],
+            ModSrc::Macro8 => mac[7],
             ModSrc::Vel => v.vel,
             ModSrc::Key => ((v.note as f32 - 60.0) / 60.0).clamp(-1.0, 1.0),
             ModSrc::ModWheel => c.modwheel,
             ModSrc::Aftertouch => c.aftertouch,
             ModSrc::Random => v.rnd_val,
-            ModSrc::Macro1 => p.macros[0],
-            ModSrc::Macro2 => p.macros[1],
-            ModSrc::Macro3 => p.macros[2],
-            ModSrc::Macro4 => p.macros[3],
+            ModSrc::Macro1 => mac[0],
+            ModSrc::Macro2 => mac[1],
+            ModSrc::Macro3 => mac[2],
+            ModSrc::Macro4 => mac[3],
             ModSrc::Env1 => v.env[0].out,
             ModSrc::Bend => (c.bend / p.bend.max(1.0)).clamp(-1.0, 1.0),
             ModSrc::OscA => v.prev[0].clamp(-1.0, 1.0),
@@ -1583,6 +1687,15 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
             ModSrc::Filt2 => v.fprev[1].clamp(-1.0, 1.0),
         }
     };
+    // first the slots that move a macro (they see the knobs as set), then everything else
+    let mut mac = p.macros;
+    for sl in p.slots.iter() {
+        if let Some(k) = macro_dst(sl) {
+            mac[k] = (mac[k] + slot_value(sl, |s| src_with(s, v, &p.macros))).clamp(0.0, 1.0);
+        }
+    }
+    v.mac = mac;
+    let src = |s: ModSrc, v: &Voice| src_with(s, v, &mac);
     let mut md = [0.0f32; DSTS];
     for sl in p.slots.iter() {
         if sl.src != ModSrc::None && sl.dst != ModDst::None && sl.amount != 0.0 {
@@ -1636,9 +1749,22 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
             r.g_len = ((op.g_size + md[wrp_i] * 400.0).clamp(5.0, 500.0) * 0.001 * fs).max(32.0);
             let dens = (op.g_dens * (1.0 + md[[23, 24, 43][o]] * 4.0)).clamp(1.0, 256.0);
             r.g_rate = dens / fs;
-            r.g_spray = op.g_spray;
+            let gm = ModDst::AGScan as usize + o * GRAIN_DSTS;
+            r.g_spray = (op.g_spray + md[gm + 1]).clamp(0.0, 1.0);
+            r.g_scan = (op.g_scan + md[gm] * 2.0).clamp(-2.0, 2.0);
+            r.g_pitch = (op.g_pitch + md[gm + 2] * 24.0).clamp(-24.0, 24.0);
+            r.g_win = (op.g_win + md[gm + 3]).clamp(0.0, 1.0);
+            r.g_skew = (op.g_skew + md[gm + 4]).clamp(-1.0, 1.0);
+            r.g_prand = (op.g_prand + md[gm + 5]).clamp(0.0, 1.0);
+            r.g_width = (op.g_width + md[gm + 6]).clamp(0.0, 1.0);
+            r.g_rev = op.g_rev;
+            r.g_jit = op.g_jit;
             let overlap = (dens * r.g_len / fs).max(1.0);
-            r.g_norm = 1.0 / overlap.sqrt();
+            // other window shapes carry more or less energy than the bell: keep the level
+            let (w, k) = (r.g_win, r.g_skew);
+            let energy = if w < 0.999 { (0..32).map(|i| grain_window((i as f32 + 0.5) / 32.0, w, k).powi(2)).sum::<f32>() / 32.0 } else { 0.375 };
+            // unison voices share the grains, so each one carries the gain of its whole share
+            r.g_norm = 1.0 / overlap.sqrt() * (0.375 / energy.max(0.05)).sqrt() * (op.uni.max(1) as f32).sqrt();
             r.n = 1;
         } else if op.mode == OscMode::Sample || op.mode == OscMode::Multisample {
             if smp_len < 16 {
@@ -1647,12 +1773,20 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
             }
             r.smp = true;
             let len = smp_len as f32;
-            let a = (op.s_start + md[pos_i]).clamp(0.0, 1.0) * len;
-            let b = (op.s_end + md[wrp_i]).clamp(0.0, 1.0) * len;
+            let slice = if op.mode == OscMode::Sample { v.slice[o] } else { None };
+            let (a, b) = match slice {
+                Some((from, to)) => (from * len, to * len),
+                None => ((op.s_start + md[pos_i]).clamp(0.0, 1.0) * len, (op.s_end + md[wrp_i]).clamp(0.0, 1.0) * len),
+            };
             r.s0 = a.min(len - 9.0);
             r.s1 = b.max(r.s0 + 8.0).min(len - 1.0);
             r.sloop = op.s_loop;
-            r.sxf = (op.s_xfade + md[[23, 24, 43][o]]).clamp(0.0, 1.0) * 0.5 * (r.s1 - r.s0);
+            // a slice loops as a whole; otherwise the loop points apply (kept inside start..end)
+            let lm = ModDst::ALStart as usize + o * 2;
+            let (la, lb) = if slice.is_some() { (r.s0, r.s1) } else { ((op.s_lstart + md[lm]).clamp(0.0, 1.0) * len, (op.s_lend + md[lm + 1]).clamp(0.0, 1.0) * len) };
+            r.l0 = la.max(r.s0).min(r.s1 - 8.0);
+            r.l1 = lb.min(r.s1).max(r.l0 + 8.0);
+            r.sxf = (op.s_xfade + md[[23, 24, 43][o]]).clamp(0.0, 1.0) * 0.5 * (r.l1 - r.l0);
         }
         r.pos = (op.pos + md[pos_i]).clamp(0.0, 1.0);
         let (f0, ff) = op.tbl.frames_at(r.pos);
@@ -1663,7 +1797,7 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
         r.wmode2 = op.wmode2;
         r.warp2 = (op.warp2 + md[[23, 24, 43][o]]).clamp(0.0, 1.0);
         let spectral = op.mode == OscMode::Spectral;
-        let n = if spectral || r.grn { 1 } else { op.uni };
+        let n = if spectral { 1 } else { op.uni };
         r.n = n;
         let det = (op.detune + md[12]).clamp(0.0, 1.0);
         let cents_max = det.powf(1.5) * 100.0;
@@ -1896,43 +2030,66 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
                 };
                 let n = data.len() as f32;
                 v.gtimer[o] += r.g_rate;
-                while v.gtimer[o] >= 1.0 {
-                    v.gtimer[o] -= 1.0;
-                    v.rnd ^= v.rnd << 13;
-                    v.rnd ^= v.rnd >> 17;
-                    v.rnd ^= v.rnd << 5;
-                    let rn = (v.rnd as f32 / u32::MAX as f32) * 2.0 - 1.0;
+                // the SCAN playhead moves at `g_scan` times the speed of the recording
+                v.gscan[o] = (v.gscan[o] + (r.g_scan * crate::sample::SAMPLE_RATE as f32 / fs) as f64).rem_euclid(n as f64);
+                while v.gtimer[o] >= v.ggap[o] {
+                    v.gtimer[o] -= v.ggap[o];
+                    let rn = grain_rnd(&mut v.rnd) * 2.0 - 1.0;
                     if let Some(g) = v.grains[o].iter_mut().find(|g| g.len <= 0.0) {
-                        g.pos = (r.g_pos + rn * r.g_spray * 0.5 * n).rem_euclid(n - 2.0);
+                        let base = r.g_pos as f64 + v.gscan[o] + (rn * r.g_spray * 0.5 * n) as f64;
+                        g.pos = base.rem_euclid((n - 2.0) as f64);
                         g.age = 0.0;
                         g.len = r.g_len;
-                        g.inc = r.inc[0];
+                        // extra random numbers are drawn only for the controls that are in use
+                        v.gcount[o] = v.gcount[o].wrapping_add(1);
+                        let j = v.gcount[o] as usize % r.n.max(1);
+                        g.uni = j as u8;
+                        let mut st = r.g_pitch;
+                        if r.g_prand > 0.0 {
+                            st += (grain_rnd(&mut v.rnd) * 2.0 - 1.0) * r.g_prand * 12.0;
+                        }
+                        g.inc = if st == 0.0 { r.inc[j] } else { (r.inc[j] * 2f32.powf(st / 12.0)).min(16.0) };
+                        if r.g_rev > 0.0 && grain_rnd(&mut v.rnd) < r.g_rev {
+                            g.inc = -g.inc;
+                        }
+                        (g.gl, g.gr) = (1.0, 1.0);
+                        if r.g_width > 0.0 {
+                            let ang = (1.0 + (grain_rnd(&mut v.rnd) * 2.0 - 1.0) * r.g_width) * 0.25 * std::f32::consts::PI;
+                            (g.gl, g.gr) = (ang.cos() * std::f32::consts::SQRT_2, ang.sin() * std::f32::consts::SQRT_2);
+                        }
                     }
+                    v.ggap[o] = if r.g_jit > 0.0 { 1.0 + (grain_rnd(&mut v.rnd) * 2.0 - 1.0) * r.g_jit * 0.9 } else { 1.0 };
                 }
-                let mut acc = 0.0f32;
+                let (mut al, mut ar, mut am) = (0.0f32, 0.0f32, 0.0f32);
+                let wrap = (n - 2.0) as f64;
                 for g in v.grains[o].iter_mut() {
                     if g.len <= 0.0 {
                         continue;
                     }
-                    let ph = g.age / g.len;
-                    let win = 0.5 - 0.5 * (std::f32::consts::TAU * ph).cos();
+                    let win = grain_window(g.age / g.len, r.g_win, r.g_skew);
                     let i = g.pos as usize;
-                    let f = g.pos - i as f32;
+                    let f = (g.pos - i as f64) as f32;
                     let a = data[i.min(data.len() - 1)];
                     let b = data[(i + 1).min(data.len() - 1)];
-                    acc += (a + (b - a) * f) * win;
-                    g.pos += g.inc;
-                    if g.pos >= n - 1.0 {
-                        g.pos -= n - 2.0;
+                    let x = (a + (b - a) * f) * win;
+                    // level and pan are read live, so their modulation stays smooth
+                    let j = g.uni as usize;
+                    al += x * g.gl * r.gl[j];
+                    ar += x * g.gr * r.gr[j];
+                    am += x * r.mg[j];
+                    g.pos += g.inc as f64;
+                    if g.pos >= (n - 1.0) as f64 {
+                        g.pos -= wrap;
+                    } else if g.pos < 0.0 {
+                        g.pos += wrap;
                     }
                     g.age += 1.0;
                     if g.age >= g.len {
                         g.len = 0.0;
                     }
                 }
-                let x = acc * r.g_norm;
-                sig[o] = [x * r.gl[0], x * r.gr[0]];
-                msig[o] = (x * r.mg[0]).clamp(-1.0, 1.0);
+                sig[o] = [al * r.g_norm, ar * r.g_norm];
+                msig[o] = (am * r.g_norm).clamp(-1.0, 1.0);
                 continue;
             }
             if r.smp {
@@ -1945,25 +2102,29 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
                 for j in 0..r.n {
                     let mut pos = v.sp[o][j];
                     let mut dir = v.sdir[o][j];
-                    pos += r.inc[j] * dir;
+                    pos += (r.inc[j] * dir) as f64;
+                    let (end, ls, le) = (r.s1 as f64, r.l0 as f64, r.l1 as f64);
+                    let sxf = r.sxf as f64;
                     match r.sloop {
                         SampleLoop::Off => {
-                            if pos >= r.s1 {
-                                pos = r.s1;
+                            if pos >= end {
+                                pos = end;
                                 dir = 0.0;
                             }
                         }
                         SampleLoop::Loop => {
-                            if pos >= r.s1 {
-                                pos = r.s0 + (pos - r.s1) % (r.s1 - r.s0);
+                            if pos >= le {
+                                // the crossfade has already played the first `sxf` of the loop
+                                let back = ls + if r.sxf > 1.0 { sxf } else { 0.0 };
+                                pos = back + (pos - le) % (le - back).max(1.0);
                             }
                         }
                         SampleLoop::PingPong => {
-                            if pos >= r.s1 {
-                                pos = (2.0 * r.s1 - pos).max(r.s0);
+                            if pos >= le {
+                                pos = (2.0 * le - pos).max(ls);
                                 dir = -1.0;
-                            } else if pos <= r.s0 && dir < 0.0 {
-                                pos = (2.0 * r.s0 - pos).min(r.s1);
+                            } else if pos <= ls && dir < 0.0 {
+                                pos = (2.0 * ls - pos).min(le);
                                 dir = 1.0;
                             }
                         }
@@ -1972,10 +2133,10 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
                     v.sdir[o][j] = dir;
                     let mut smp = if dir == 0.0 { 0.0 } else { hermite_read(data, pos) };
                     if r.sloop == SampleLoop::Loop && r.sxf > 1.0 && dir != 0.0 {
-                        let xs = r.s1 - r.sxf;
+                        let xs = le - sxf;
                         if pos > xs {
-                            let g = ((pos - xs) / r.sxf).clamp(0.0, 1.0);
-                            smp = smp * (1.0 - g).sqrt() + hermite_read(data, r.s0 + (pos - xs)) * g.sqrt();
+                            let g = (((pos - xs) as f32) / r.sxf).clamp(0.0, 1.0);
+                            smp = smp * (1.0 - g).sqrt() + hermite_read(data, ls + (pos - xs)) * g.sqrt();
                         }
                     }
                     l += smp * r.gl[j];
@@ -2489,6 +2650,19 @@ impl Engine {
                     v.mroot[o] = 0.0;
                 }
             }
+            v.slice[o] = None;
+            let op = &patch.osc[o];
+            if let (Some(sm), OscMode::Sample) = (&op.sample, op.mode) {
+                if op.s_slice != crate::params::SampleSlice::Off {
+                    let k = (note as i32 - 60).rem_euclid(128) as usize;
+                    let n = crate::sample::slice_bounds(&sm.onsets, op.s_slice.grid(), op.s_sens, op.s_start, op.s_end.max(op.s_start), 0).2;
+                    // keys below C3 count backwards from the last slice
+                    let k = if note >= 60 { k } else { (note as i32 - 60).rem_euclid(n as i32) as usize };
+                    let (from, to, _) = crate::sample::slice_bounds(&sm.onsets, op.s_slice.grid(), op.s_sens, op.s_start, op.s_end.max(op.s_start), k);
+                    v.slice[o] = Some((from, to));
+                    v.mroot[o] = note as f32 - 60.0;
+                }
+            }
             if keep_phase(o) {
                 continue;
             }
@@ -2501,9 +2675,9 @@ impl Engine {
                     }
                 }
                 v.sp[o][j] = match (&patch.osc[o].sample, patch.osc[o].mode) {
-                    (Some(sm), OscMode::Sample) => sm.data.len() as f32 * patch.osc[o].s_start,
+                    (Some(sm), OscMode::Sample) => (sm.data.len() as f32 * v.slice[o].map_or(patch.osc[o].s_start, |x| x.0)) as f64,
                     _ => match (&v.msel[o], patch.osc[o].mode) {
-                        (Some(sm), OscMode::Multisample) => sm.data.len() as f32 * patch.osc[o].s_start,
+                        (Some(sm), OscMode::Multisample) => (sm.data.len() as f32 * patch.osc[o].s_start) as f64,
                         _ => 0.0,
                     },
                 };
@@ -2514,6 +2688,9 @@ impl Engine {
         }
         v.grains = [[Grain::default(); GN]; 3];
         v.gtimer = [0.0; 3];
+        v.gscan = [0.0; 3];
+        v.ggap = [1.0; 3];
+        v.gcount = [0; 3];
         for (i, e) in v.env.iter_mut().enumerate() {
             if !was_sounding {
                 *e = Env::default();
@@ -2720,6 +2897,37 @@ impl Engine {
         m
     }
 
+    /// What the display of each oscillator shows: the grains and the read head of the newest note.
+    pub fn osc_view(&self) -> [OscView; 3] {
+        let mut out = [OscView::default(); 3];
+        let Some(v) = self.voices.iter().filter(|v| v.active && v.tail == 0.0).max_by_key(|v| v.order) else { return out };
+        for (o, view) in out.iter_mut().enumerate() {
+            let op = &self.patch.osc[o];
+            if !op.on {
+                continue;
+            }
+            let data = match op.mode {
+                OscMode::Sample | OscMode::Granular => op.sample.as_ref().map(|s| &s.data),
+                OscMode::Multisample => v.msel[o].as_ref().map(|s| &s.data),
+                _ => None,
+            };
+            let Some(len) = data.map(|d| d.len()).filter(|l| *l >= 16) else { continue };
+            if op.mode == OscMode::Granular {
+                for (dot, g) in view.grains.iter_mut().zip(v.grains[o].iter()) {
+                    if g.len > 0.0 {
+                        *dot = ((g.pos / len as f64) as f32, grain_window(g.age / g.len, op.g_win, op.g_skew));
+                    }
+                }
+                if op.g_scan != 0.0 {
+                    view.head = Some((op.s_start as f64 + v.gscan[o] / len as f64).rem_euclid(1.0) as f32);
+                }
+            } else if v.sdir[o][0] != 0.0 {
+                view.head = Some((v.sp[o][0] / len as f64) as f32);
+            }
+        }
+        out
+    }
+
     pub fn active_voices(&self) -> usize {
         self.voices.iter().filter(|v| v.active && v.tail == 0.0).count()
     }
@@ -2884,7 +3092,7 @@ impl Engine {
         o[ModSrc::Aftertouch as usize] = self.aftertouch;
         o[ModSrc::Random as usize] = rnd;
         for i in 0..NMAC {
-            o[mac_src(i) as usize] = self.patch.macros[i];
+            o[mac_src(i) as usize] = newest.map_or(self.patch.macros[i], |v| v.mac[i]);
         }
         o[ModSrc::Bend as usize] = self.bend_norm;
         o[ModSrc::ClipLane as usize] = self.clip_lane_s;
@@ -2911,7 +3119,7 @@ impl Engine {
     fn fx_mod_bus(&self, base: usize) -> Option<[f32; 12]> {
         let mut m = [0.0f32; 12];
         let mut any = false;
-        let src = |s: ModSrc| -> f32 {
+        let src_with = |s: ModSrc, mac: &[f32; NMAC]| -> f32 {
             match s {
                 ModSrc::Lfo1 => self.glfo_out[0],
                 ModSrc::Lfo2 => self.glfo_out[1],
@@ -2921,23 +3129,30 @@ impl Engine {
                 ModSrc::Lfo6 => self.glfo_out[5],
                 ModSrc::Lfo7 => self.glfo_out[6],
                 ModSrc::Lfo8 => self.glfo_out[7],
-                ModSrc::Macro5 => self.patch.macros[4],
-                ModSrc::Macro6 => self.patch.macros[5],
-                ModSrc::Macro7 => self.patch.macros[6],
-                ModSrc::Macro8 => self.patch.macros[7],
+                ModSrc::Macro5 => mac[4],
+                ModSrc::Macro6 => mac[5],
+                ModSrc::Macro7 => mac[6],
+                ModSrc::Macro8 => mac[7],
                 ModSrc::Vel => self.last_vel,
                 ModSrc::Key => ((self.last_note as f32 - 60.0) / 60.0).clamp(-1.0, 1.0),
                 ModSrc::ModWheel => self.modwheel,
                 ModSrc::Aftertouch => self.aftertouch,
-                ModSrc::Macro1 => self.patch.macros[0],
-                ModSrc::Macro2 => self.patch.macros[1],
-                ModSrc::Macro3 => self.patch.macros[2],
-                ModSrc::Macro4 => self.patch.macros[3],
+                ModSrc::Macro1 => mac[0],
+                ModSrc::Macro2 => mac[1],
+                ModSrc::Macro3 => mac[2],
+                ModSrc::Macro4 => mac[3],
                 ModSrc::Bend => self.bend_norm,
                 ModSrc::ClipLane => self.clip_lane_s,
                 _ => 0.0,
             }
         };
+        let mut mac = self.patch.macros;
+        for sl in self.patch.slots.iter() {
+            if let Some(k) = macro_dst(sl) {
+                mac[k] = (mac[k] + slot_value(sl, |s| src_with(s, &self.patch.macros))).clamp(0.0, 1.0);
+            }
+        }
+        let src = |s: ModSrc| src_with(s, &mac);
         for sl in self.patch.slots.iter() {
             let d = sl.dst as usize;
             if sl.src != ModSrc::None && sl.amount != 0.0 && (base..base + 12).contains(&d) {

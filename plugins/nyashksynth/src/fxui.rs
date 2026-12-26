@@ -527,7 +527,7 @@ pub fn fx_tab(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, 
             if fp.rv_type == ReverbType::Convolve {
                 let nm = p.ir.lock().map(|gd| crate::sample::encoded_name(&gd)).unwrap_or_default();
                 let label: String = if nm.is_empty() { "LOAD IR...".to_string() } else { nm.chars().take(22).collect() };
-                if pill_tip(ui, Rect::from_min_size(Pos2::new(g.right() - 190.0, g.top() + 4.0), Vec2::new(184.0, 22.0)), &label, !nm.is_empty(), "Load a .wav impulse response (room, hall, cabinet, anything). SIZE trims the tail, MIX sets the wet level. One impulse is shared by all reverbs.") {
+                if pill_tip(ui, Rect::from_min_size(Pos2::new(g.right() - 190.0, g.top() + 4.0), Vec2::new(184.0, 22.0)), &label, !nm.is_empty(), "Load an impulse response (any audio file) (room, hall, cabinet, anything). SIZE trims the tail, MIX sets the wet level. One impulse is shared by all reverbs.") {
                     st.open_ir();
                 }
             }

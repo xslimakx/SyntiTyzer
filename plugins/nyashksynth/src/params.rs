@@ -556,6 +556,76 @@ pub enum ModDst {
     F2PtGain,
     #[name = "Filter 2 Points Q"]
     F2PtQ,
+    #[name = "A Grain Scan"]
+    AGScan,
+    #[name = "A Grain Spray"]
+    AGSpray,
+    #[name = "A Grain Pitch"]
+    AGPitch,
+    #[name = "A Grain Window"]
+    AGWindow,
+    #[name = "A Grain Skew"]
+    AGSkew,
+    #[name = "A Grain Pitch Rand"]
+    AGPRand,
+    #[name = "A Grain Width"]
+    AGWidth,
+    #[name = "B Grain Scan"]
+    BGScan,
+    #[name = "B Grain Spray"]
+    BGSpray,
+    #[name = "B Grain Pitch"]
+    BGPitch,
+    #[name = "B Grain Window"]
+    BGWindow,
+    #[name = "B Grain Skew"]
+    BGSkew,
+    #[name = "B Grain Pitch Rand"]
+    BGPRand,
+    #[name = "B Grain Width"]
+    BGWidth,
+    #[name = "C Grain Scan"]
+    CGScan,
+    #[name = "C Grain Spray"]
+    CGSpray,
+    #[name = "C Grain Pitch"]
+    CGPitch,
+    #[name = "C Grain Window"]
+    CGWindow,
+    #[name = "C Grain Skew"]
+    CGSkew,
+    #[name = "C Grain Pitch Rand"]
+    CGPRand,
+    #[name = "C Grain Width"]
+    CGWidth,
+    #[name = "Macro 1"]
+    Mac1,
+    #[name = "Macro 2"]
+    Mac2,
+    #[name = "Macro 3"]
+    Mac3,
+    #[name = "Macro 4"]
+    Mac4,
+    #[name = "Macro 5"]
+    Mac5,
+    #[name = "Macro 6"]
+    Mac6,
+    #[name = "Macro 7"]
+    Mac7,
+    #[name = "Macro 8"]
+    Mac8,
+    #[name = "A Loop Start"]
+    ALStart,
+    #[name = "A Loop End"]
+    ALEnd,
+    #[name = "B Loop Start"]
+    BLStart,
+    #[name = "B Loop End"]
+    BLEnd,
+    #[name = "C Loop Start"]
+    CLStart,
+    #[name = "C Loop End"]
+    CLEnd,
 }
 
 impl ModDst {
@@ -781,6 +851,35 @@ pub enum SampleLoop {
     Loop,
     #[name = "Ping-pong"]
     PingPong,
+}
+
+#[derive(Enum, PartialEq, Eq, Clone, Copy, Debug)]
+pub enum SampleSlice {
+    #[name = "No slices"]
+    Off,
+    #[name = "Transients"]
+    Auto,
+    #[name = "4 slices"]
+    S4,
+    #[name = "8 slices"]
+    S8,
+    #[name = "16 slices"]
+    S16,
+    #[name = "32 slices"]
+    S32,
+}
+
+impl SampleSlice {
+    /// Number of equal parts (0 = cut at transients).
+    pub fn grid(self) -> usize {
+        match self {
+            SampleSlice::Off | SampleSlice::Auto => 0,
+            SampleSlice::S4 => 4,
+            SampleSlice::S8 => 8,
+            SampleSlice::S16 => 16,
+            SampleSlice::S32 => 32,
+        }
+    }
 }
 
 #[derive(Enum, PartialEq, Eq, Clone, Copy, Debug)]
@@ -1454,6 +1553,14 @@ pub struct OscParams {
     pub s_loop: EnumParam<SampleLoop>,
     #[id = "sx"]
     pub s_xfade: FloatParam,
+    #[id = "la"]
+    pub s_lstart: FloatParam,
+    #[id = "lb"]
+    pub s_lend: FloatParam,
+    #[id = "sk"]
+    pub s_slice: EnumParam<SampleSlice>,
+    #[id = "sn"]
+    pub s_sens: FloatParam,
     #[id = "sr"]
     pub s_root: IntParam,
     #[id = "gs"]
@@ -1462,6 +1569,22 @@ pub struct OscParams {
     pub g_dens: FloatParam,
     #[id = "gy"]
     pub g_spray: FloatParam,
+    #[id = "gv"]
+    pub g_scan: FloatParam,
+    #[id = "gp"]
+    pub g_pitch: FloatParam,
+    #[id = "gq"]
+    pub g_prand: FloatParam,
+    #[id = "gw"]
+    pub g_width: FloatParam,
+    #[id = "gr"]
+    pub g_rev: FloatParam,
+    #[id = "gh"]
+    pub g_win: FloatParam,
+    #[id = "gj"]
+    pub g_jit: FloatParam,
+    #[id = "gk"]
+    pub g_skew: FloatParam,
     #[id = "xt"]
     pub sp_tilt: FloatParam,
     #[id = "xs"]
@@ -1509,12 +1632,24 @@ impl OscParams {
             mode: EnumParam::new("Mode", OscMode::Wavetable),
             s_start: unit_param("Sample Start", 0.0),
             s_end: unit_param("Sample End", 1.0),
+            s_lstart: unit_param("Loop Start", 0.0),
+            s_lend: unit_param("Loop End", 1.0),
+            s_slice: EnumParam::new("Slices", SampleSlice::Off),
+            s_sens: unit_param("Slice Sensitivity", 0.6),
             s_loop: EnumParam::new("Sample Loop", SampleLoop::Loop),
             s_xfade: unit_param("Loop Crossfade", 0.0),
             s_root: IntParam::new("Sample Root", 0, IntRange::Linear { min: -36, max: 36 }),
             g_size: FloatParam::new("Grain Size", 80.0, FloatRange::Skewed { min: 5.0, max: 500.0, factor: FloatRange::skew_factor(-1.0) }).with_unit(" ms").with_step_size(0.1),
             g_dens: FloatParam::new("Grain Density", 30.0, FloatRange::Skewed { min: 1.0, max: 256.0, factor: FloatRange::skew_factor(-1.0) }).with_unit(" /s").with_step_size(0.1),
             g_spray: unit_param("Grain Spray", 0.1),
+            g_scan: FloatParam::new("Grain Scan", 0.0, FloatRange::Linear { min: -2.0, max: 2.0 }).with_unit(" x").with_step_size(0.01),
+            g_pitch: FloatParam::new("Grain Pitch", 0.0, FloatRange::Linear { min: -24.0, max: 24.0 }).with_unit(" st").with_step_size(0.1),
+            g_prand: unit_param("Grain Pitch Random", 0.0),
+            g_width: unit_param("Grain Width", 0.0),
+            g_rev: unit_param("Grain Reverse", 0.0),
+            g_win: unit_param("Grain Window", 1.0),
+            g_skew: bi_param("Grain Skew", 0.0),
+            g_jit: unit_param("Grain Jitter", 0.0),
             sp_tilt: bi_param("Spectral Tilt", 0.0),
             sp_shift: unit_param("Spectral Shift", 0.0),
             sp_eo: bi_param("Spectral Even/Odd", 0.0),

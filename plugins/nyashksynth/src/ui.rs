@@ -334,6 +334,7 @@ pub fn dst_scale(d: usize) -> f32 {
         ModDst::Pan | ModDst::APan | ModDst::BPan | ModDst::CPan => 0.5,
         ModDst::APitch | ModDst::BPitch | ModDst::CPitch => 1.0,
         ModDst::NoisePitch => 0.25,
+        ModDst::AGScan | ModDst::AGPitch | ModDst::AGSkew | ModDst::BGScan | ModDst::BGPitch | ModDst::BGSkew | ModDst::CGScan | ModDst::CGPitch | ModDst::CGSkew => 0.5,
         _ => 1.0,
     }
 }

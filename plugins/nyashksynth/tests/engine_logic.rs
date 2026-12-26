@@ -379,7 +379,7 @@ fn sample_oscillator_plays_at_pitch_and_loops() {
         e.patch.osc[1].on = false;
         e.patch.osc[0].mode = OscMode::Sample;
         e.patch.osc[0].s_loop = lp;
-        e.patch.osc[0].sample = Some(Arc::new(NSample { name: "t".into(), data: data.clone() }));
+        e.patch.osc[0].sample = Some(Arc::new(NSample::new("t", data.clone())));
         e.note_on(note, 1.0);
         render_vec(&mut e, 48000 * 2)
     };
@@ -468,7 +468,7 @@ fn granular_oscillator_makes_a_cloud_at_pitch() {
         e.patch.osc[0].g_dens = dens;
         e.patch.osc[0].g_size = 60.0;
         e.patch.osc[0].g_spray = 0.2;
-        e.patch.osc[0].sample = Some(Arc::new(NSample { name: "t".into(), data: data.clone() }));
+        e.patch.osc[0].sample = Some(Arc::new(NSample::new("t", data.clone())));
         e.note_on(note, 1.0);
         render_vec(&mut e, 48000)
     };
@@ -634,7 +634,7 @@ fn multisample_picks_recording_by_key() {
     use nyashksynth::sample::{MultiS, NSample, Region};
     use std::sync::Arc;
     // low region: 200 Hz recorded at note 48 (C3); high region: 800 Hz recorded at note 72 (C5)
-    let tone = |f: f32| -> Arc<NSample> { Arc::new(NSample { name: String::new(), data: (0..44100).map(|i| (std::f32::consts::TAU * f * i as f32 / 44100.0).sin() * 0.8).collect() }) };
+    let tone = |f: f32| -> Arc<NSample> { Arc::new(NSample::new(String::new(), (0..44100).map(|i| (std::f32::consts::TAU * f * i as f32 / 44100.0).sin() * 0.8).collect())) };
     let multi = Arc::new(MultiS { name: "t".into(), regions: vec![Region { lo: 0, hi: 59, root: 48, lv: 1, hv: 127, smp: tone(130.8128) }, Region { lo: 60, hi: 127, root: 72, lv: 1, hv: 127, smp: tone(523.2511) }] });
     let run = |note: u8| {
         let mut e = engine();
@@ -864,7 +864,7 @@ fn granular_with_unison_is_not_one_sided() {
     e.patch.osc[0].uni = 4;
     e.patch.osc[0].spread = 1.0;
     e.patch.osc[0].g_dens = 40.0;
-    e.patch.osc[0].sample = Some(Arc::new(NSample { name: "t".into(), data }));
+    e.patch.osc[0].sample = Some(Arc::new(NSample::new("t", data)));
     e.note_on(60, 1.0);
     let (mut sl, mut sr) = (0.0f32, 0.0f32);
     let mut l = vec![0.0f32; 64];
@@ -1228,5 +1228,165 @@ fn every_filter_type_is_stable_and_does_its_job() {
         let (open, _) = run(ty, 16000.0, 0.0, 72);
         let (closed, _) = run(ty, 300.0, 0.0, 72);
         assert!(closed < open * 0.4, "{ty:?} closed {closed} vs open {open}");
+    }
+}
+
+#[test]
+fn granular_extra_controls_do_what_they_say() {
+    use nyashksynth::engine::grain_window;
+    use nyashksynth::params::OscMode;
+    use nyashksynth::sample::NSample;
+    use std::sync::Arc;
+    // first half a 261.6 Hz tone, second half silence: shows where the grains read
+    let f0 = 261.6256f32;
+    let data: Vec<f32> = (0..88200).map(|i| if i < 44100 { (std::f32::consts::TAU * f0 * i as f32 / 44100.0).sin() * 0.8 } else { 0.0 }).collect();
+    let run = |set: &dyn Fn(&mut nyashksynth::engine::Patch)| {
+        let mut e = engine();
+        e.patch.sub_on = false;
+        e.patch.fl[0].on = false;
+        e.patch.osc[1].on = false;
+        e.patch.osc[0].mode = OscMode::Granular;
+        e.patch.osc[0].s_start = 0.25;
+        e.patch.osc[0].g_dens = 40.0;
+        e.patch.osc[0].g_size = 60.0;
+        e.patch.osc[0].g_spray = 0.0;
+        e.patch.osc[0].sample = Some(Arc::new(NSample::new("t", data.clone())));
+        set(&mut e.patch);
+        e.note_on(60, 1.0);
+        let (mut l, mut r) = (vec![0.0f32; 96000], vec![0.0f32; 96000]);
+        for (a, b) in l.chunks_mut(64).zip(r.chunks_mut(64)) {
+            e.process(a, b);
+        }
+        assert!(l.iter().chain(&r).all(|x| x.is_finite() && x.abs() < 4.0));
+        (l, r)
+    };
+    let plain = run(&|_| {});
+    let stereo_diff = |x: &(Vec<f32>, Vec<f32>)| rms(&x.0.iter().zip(&x.1).map(|(a, b)| a - b).collect::<Vec<_>>());
+    // SCAN at 1x leaves the tone and reaches the silent half
+    let scan = run(&|p| p.osc[0].g_scan = 1.0);
+    assert!(rms(&plain.0[72000..]) > 0.05);
+    // 0.9 to 1.2 s: the playhead is in the silent half (before it wraps round to the start)
+    assert!(rms(&scan.0[43000..58000]) < 0.01, "scan did not move");
+    assert!(rms(&plain.0[43000..58000]) > 0.05);
+    // PITCH moves the grains an octave up
+    let up = run(&|p| p.osc[0].g_pitch = 12.0);
+    let seg = &up.0[24000..40000];
+    assert!(goertzel(seg, f0 * 2.0, 48000.0) > goertzel(seg, f0, 48000.0) * 6.0);
+    // WIDTH makes the two sides different
+    assert!(stereo_diff(&run(&|p| p.osc[0].g_width = 1.0)) > stereo_diff(&plain) + 0.02);
+    // the other controls stay sane
+    for k in [-1.0f32, 1.0] {
+        let x = run(&|p| {
+            p.osc[0].g_skew = k;
+            p.osc[0].g_win = 0.0;
+            p.osc[0].g_rev = 1.0;
+            p.osc[0].g_jit = 1.0;
+            p.osc[0].g_prand = 1.0;
+        });
+        assert!(rms(&x.0[24000..]) > 0.01);
+    }
+    for (w, k) in [(0.0, -1.0), (0.0, 1.0), (0.5, 0.3), (1.0, 0.0), (1.0, -1.0f32)] {
+        assert!(grain_window(0.0, w, k).abs() < 1e-4 && grain_window(0.9999, w, k) < 0.02, "window edges click at {w} {k}");
+        assert!((0..100).all(|i| (0.0..=1.0001).contains(&grain_window(i as f32 / 100.0, w, k))));
+    }
+    // unison makes the cloud wider without changing its level much
+    let uni = run(&|p| {
+        p.osc[0].uni = 5;
+        p.osc[0].detune = 0.3;
+        p.osc[0].spread = 1.0;
+    });
+    let ratio = rms(&uni.0[24000..40000]) / rms(&plain.0[24000..40000]);
+    assert!((0.4..1.8).contains(&ratio), "unison level {ratio}");
+    assert!(stereo_diff(&uni) > stereo_diff(&plain) + 0.01);
+}
+
+#[test]
+fn matrix_moves_grain_controls_and_macros() {
+    use nyashksynth::params::{ModDst, ModSrc};
+    // the grain destinations are laid out per oscillator, 7 apart, and the list ends with the macros
+    assert_eq!(ModDst::BGScan as usize - ModDst::AGScan as usize, 7);
+    assert_eq!(ModDst::CGScan as usize - ModDst::BGScan as usize, 7);
+    assert_eq!(ModDst::Mac8 as usize, 92);
+    let run = |slots: &[(ModSrc, ModDst)]| {
+        let mut e = engine();
+        e.patch.macros[0] = 1.0;
+        for (i, (src, dst)) in slots.iter().enumerate() {
+            e.patch.slots[i] = SlotP { src: *src, dst: *dst, amount: 1.0, aux: ModSrc::None, curve: 0.0, uni: false };
+        }
+        e.note_on(60, 1.0);
+        render_vec(&mut e, 9600);
+        e.live_sources()[ModSrc::Macro2 as usize]
+    };
+    assert_eq!(run(&[]), 0.0);
+    assert!((run(&[(ModSrc::Macro1, ModDst::Mac2)]) - 1.0).abs() < 1e-3, "macro 1 did not move macro 2");
+}
+
+fn sample_engine(data: Vec<f32>, set: &dyn Fn(&mut Patch)) -> Engine {
+    let mut e = engine();
+    e.patch.sub_on = false;
+    e.patch.fl[0].on = false;
+    e.patch.osc[1].on = false;
+    e.patch.osc[0].mode = nyashksynth::params::OscMode::Sample;
+    e.patch.osc[0].sample = Some(std::sync::Arc::new(nyashksynth::sample::NSample::new("t", data)));
+    set(&mut e.patch);
+    e
+}
+
+fn tone(f: f32, n: usize) -> Vec<f32> {
+    (0..n).map(|i| (std::f32::consts::TAU * f * i as f32 / 44100.0).sin() * 0.8).collect()
+}
+
+#[test]
+fn loop_points_keep_the_loop_inside_their_range() {
+    // 440 Hz, then 1000 Hz: looping the second half must leave the first tone for good
+    let mut data = tone(440.0, 22050);
+    data.extend(tone(1000.0, 22050));
+    let mut e = sample_engine(data, &|p| p.osc[0].s_lstart = 0.6);
+    e.note_on(60, 1.0);
+    let v = render_vec(&mut e, 48000 * 3);
+    assert!(goertzel(&v[4000..20000], 440.0, 48000.0) > goertzel(&v[4000..20000], 1000.0, 48000.0) * 6.0, "does not start at START");
+    let late = &v[96000..120000];
+    assert!(goertzel(late, 1000.0, 48000.0) > goertzel(late, 440.0, 48000.0) * 6.0, "loop left its range");
+}
+
+#[test]
+fn loop_crossfade_has_no_jump_at_the_seam() {
+    // a slope from -0.5 to 0.5: without a matching crossfade the wrap is a big step
+    let data: Vec<f32> = (0..22050).map(|i| i as f32 / 22050.0 - 0.5).collect();
+    let mut e = sample_engine(data, &|p| p.osc[0].s_xfade = 0.5);
+    e.note_on(60, 1.0);
+    let v = render_vec(&mut e, 96000);
+    assert!(max_step(&v[4800..]) < 0.05, "step {}", max_step(&v[4800..]));
+}
+
+#[test]
+fn slices_play_from_their_own_keys() {
+    use nyashksynth::params::{SampleLoop, SampleSlice};
+    use nyashksynth::sample::{slice_bounds, NSample};
+    // four hits, each with its own pitch, 0.25 s apart
+    let freqs = [300.0f32, 500.0, 800.0, 1200.0];
+    let mut data = Vec::new();
+    for f in freqs {
+        data.extend(tone(f, 11025).iter().enumerate().map(|(i, x)| x * (1.0 - i as f32 / 8000.0).max(0.0)));
+    }
+    let s = NSample::new("t", data.clone());
+    let n = slice_bounds(&s.onsets, 0, 0.6, 0.0, 1.0, 0).2;
+    assert_eq!(n, 4, "transients found: {:?}", s.onsets);
+    for k in 0..4 {
+        let from = slice_bounds(&s.onsets, 0, 0.6, 0.0, 1.0, k).0;
+        assert!((from - k as f32 * 0.25).abs() < 0.02, "slice {k} starts at {from}");
+    }
+    for mode in [SampleSlice::Auto, SampleSlice::S4] {
+        for (note, want) in [(60u8, 0usize), (62, 2), (59, 3), (65, 1)] {
+            let mut e = sample_engine(data.clone(), &|p| {
+                p.osc[0].s_slice = mode;
+                p.osc[0].s_loop = SampleLoop::Off;
+            });
+            e.note_on(note, 1.0);
+            let v = render_vec(&mut e, 9600);
+            let seg = &v[480..5760];
+            let best = (0..4).max_by(|&a, &b| goertzel(seg, freqs[a], 48000.0).total_cmp(&goertzel(seg, freqs[b], 48000.0))).unwrap();
+            assert_eq!(best, want, "{mode:?} note {note}");
+        }
     }
 }
