@@ -556,6 +556,64 @@ pub enum ModDst {
     F2PtGain,
     #[name = "Filter 2 Points Q"]
     F2PtQ,
+    #[name = "A Grain Scan"]
+    AGScan,
+    #[name = "A Grain Spray"]
+    AGSpray,
+    #[name = "A Grain Pitch"]
+    AGPitch,
+    #[name = "A Grain Window"]
+    AGWindow,
+    #[name = "A Grain Skew"]
+    AGSkew,
+    #[name = "A Grain Pitch Rand"]
+    AGPRand,
+    #[name = "A Grain Width"]
+    AGWidth,
+    #[name = "B Grain Scan"]
+    BGScan,
+    #[name = "B Grain Spray"]
+    BGSpray,
+    #[name = "B Grain Pitch"]
+    BGPitch,
+    #[name = "B Grain Window"]
+    BGWindow,
+    #[name = "B Grain Skew"]
+    BGSkew,
+    #[name = "B Grain Pitch Rand"]
+    BGPRand,
+    #[name = "B Grain Width"]
+    BGWidth,
+    #[name = "C Grain Scan"]
+    CGScan,
+    #[name = "C Grain Spray"]
+    CGSpray,
+    #[name = "C Grain Pitch"]
+    CGPitch,
+    #[name = "C Grain Window"]
+    CGWindow,
+    #[name = "C Grain Skew"]
+    CGSkew,
+    #[name = "C Grain Pitch Rand"]
+    CGPRand,
+    #[name = "C Grain Width"]
+    CGWidth,
+    #[name = "Macro 1"]
+    Mac1,
+    #[name = "Macro 2"]
+    Mac2,
+    #[name = "Macro 3"]
+    Mac3,
+    #[name = "Macro 4"]
+    Mac4,
+    #[name = "Macro 5"]
+    Mac5,
+    #[name = "Macro 6"]
+    Mac6,
+    #[name = "Macro 7"]
+    Mac7,
+    #[name = "Macro 8"]
+    Mac8,
 }
 
 impl ModDst {
@@ -1473,9 +1531,11 @@ pub struct OscParams {
     #[id = "gr"]
     pub g_rev: FloatParam,
     #[id = "gh"]
-    pub g_shape: FloatParam,
+    pub g_win: FloatParam,
     #[id = "gj"]
     pub g_jit: FloatParam,
+    #[id = "gk"]
+    pub g_skew: FloatParam,
     #[id = "xt"]
     pub sp_tilt: FloatParam,
     #[id = "xs"]
@@ -1534,7 +1594,8 @@ impl OscParams {
             g_prand: unit_param("Grain Pitch Random", 0.0),
             g_width: unit_param("Grain Width", 0.0),
             g_rev: unit_param("Grain Reverse", 0.0),
-            g_shape: bi_param("Grain Shape", 0.0),
+            g_win: unit_param("Grain Window", 1.0),
+            g_skew: bi_param("Grain Skew", 0.0),
             g_jit: unit_param("Grain Jitter", 0.0),
             sp_tilt: bi_param("Spectral Tilt", 0.0),
             sp_shift: unit_param("Spectral Shift", 0.0),

@@ -2069,13 +2069,20 @@ fn osc_knobs(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, r: Rect, o: usi
     let w1 = ((r.width() - 16.0) / 5.0).floor();
     if sm && op.mode.value() == OscMode::Granular {
         // grains have no unison: the row holds the grain controls instead
+        // destinations of this oscillator, in the order of `ModDst` from `AGScan`
+        let gd = |k: usize| mdst(ModDst::from_index(ModDst::AGScan as usize + o * 7 + k));
+        gd(2);
         knob_s(ui, setter, &op.g_pitch, "PITCH", cell(x0, y1, w2), "Pitch of the grains, in semitones", true);
+        gd(5);
         knob_s(ui, setter, &op.g_prand, "P.RAND", cell(x0 + w2, y1, w2), "Every grain gets its own random pitch (up to an octave up or down)", false);
         knob_s(ui, setter, &op.g_rev, "REVERSE", cell(x0 + w2 * 2.0, y1, w2), "How many grains play backwards", false);
         knob_s(ui, setter, &op.g_jit, "JITTER", cell(x0 + w2 * 3.0, y1, w2), "Uneven timing between grains: less buzz, more cloud", false);
-        knob_s(ui, setter, &op.g_shape, "SHAPE", cell(x0 + w2 * 4.0, y1, w2), "Grain envelope: left = sharp hits, middle = soft bell, right = flat and dense", true);
-        knob_s(ui, setter, &op.g_width, "WIDTH", cell(x0 + w2 * 5.0, y1, w2), "Stereo spread: every grain lands somewhere else between left and right", false);
-        knob_s(ui, setter, &op.s_root, "ROOT", cell(x0 + w2 * 6.0, y1, w2), "Semitone offset of the sample's own pitch", true);
+        gd(3);
+        knob_s(ui, setter, &op.g_win, "WINDOW", cell(x0 + w2 * 4.0, y1, w2), "Grain envelope: 100% = soft bell, lower = flat top with shorter fades", false);
+        gd(4);
+        knob_s(ui, setter, &op.g_skew, "SKEW", cell(x0 + w2 * 5.0, y1, w2), "Moves the peak of the grain envelope: left = sharp attack, right = swell", true);
+        gd(6);
+        knob_s(ui, setter, &op.g_width, "WIDTH", cell(x0 + w2 * 6.0, y1, w2), "Stereo spread: every grain lands somewhere else between left and right", false);
     } else if op.mode.value() == OscMode::Spectral {
         ui.painter().text(Pos2::new(r.center().x, y1 + 26.0), Align2::CENTER_CENTER, "spectral: 1 voice, 64 partials", mono(9.5), DIM());
     } else {
@@ -2096,7 +2103,9 @@ fn osc_knobs(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, r: Rect, o: usi
         knob_s(ui, setter, &op.g_size, "SIZE", cell(x0 + w2, y2, w2), "Grain length", false);
         mdst([ModDst::AWarp2, ModDst::BWarp2, ModDst::CWarp2][o]);
         knob_s(ui, setter, &op.g_dens, "DENSITY", cell(x0 + w2 * 2.0, y2, w2), "Grains per second, up to 256", false);
+        mdst(ModDst::from_index(ModDst::AGScan as usize + o * 7 + 1));
         knob_s(ui, setter, &op.g_spray, "SPRAY", cell(x0 + w2 * 3.0, y2, w2), "Random spread of the grain positions", false);
+        mdst(ModDst::from_index(ModDst::AGScan as usize + o * 7));
         knob_s(ui, setter, &op.g_scan, "SCAN", cell(x0 + w2 * 4.0, y2, w2), "The position moves by itself from POS: 1x = speed of the recording, negative = backwards, 0 = still", true);
     } else if sm {
         knob_s(ui, setter, &op.s_start, "START", cell(x0, y2, w2), "Sample start point", false);
@@ -2336,7 +2345,12 @@ fn sample_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Sha
         st.overlay = Overlay::Noises;
     }
     if gran {
-        ui.painter().text(Pos2::new(rx + 61.0, ty + 66.0), Align2::CENTER_CENTER, "Play a note to see\nthe grains.\n\nSCAN moves the\nposition by itself.", mono(8.5), DIM());
+        knob_s(ui, setter, &op.uni, "UNISON", cell(rx, ty + 30.0, 61.0), "Unison voices; they share the grains", false);
+        mdst(ModDst::Detune);
+        knob_s(ui, setter, &op.detune, "DETUNE", cell(rx + 61.0, ty + 30.0, 61.0), "Unison detune", false);
+        knob_s(ui, setter, &op.s_root, "ROOT", cell(rx, ty + 88.0, 61.0), "Semitone offset of the sample's own pitch", true);
+        enum_combo_styled(ui, setter, &op.uni_mode, &format!("unimode{o}"), Rect::from_min_size(Pos2::new(rx + 63.0, ty + 100.0), Vec2::new(59.0, 18.0)), 9.0, true);
+        ui.painter().text(Pos2::new(rx + 92.0, ty + 132.0), Align2::CENTER_CENTER, "STACK", mono(9.0), DIM());
     } else {
         enum_combo(ui, setter, &op.s_loop, &format!("smploop{o}"), Rect::from_min_size(Pos2::new(rx, ty + 28.0), Vec2::new(122.0, 24.0)));
         ui.painter().text(Pos2::new(rx + 61.0, ty + 70.0), Align2::CENTER_CENTER, "Plays at its original\npitch on middle C", mono(8.5), DIM());
@@ -4158,6 +4172,7 @@ fn strip(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, r: Re
     let msrc = [ModSrc::Macro1, ModSrc::Macro2, ModSrc::Macro3, ModSrc::Macro4, ModSrc::Macro5, ModSrc::Macro6, ModSrc::Macro7, ModSrc::Macro8];
     for (i, m) in p.macros().iter().enumerate() {
         let x = r.left() + 8.0 + mw * i as f32;
+        mdst(ModDst::from_index(ModDst::Mac1 as usize + i));
         knob_r(ui, setter, *m, "", cell(x, r.top() + 2.0, mw), "Macro: drag its chip onto knobs, then this one knob moves them all", false, 13.0);
         let cr = Rect::from_min_size(Pos2::new(x + 3.0, r.bottom() - 22.0), Vec2::new(mw - 6.0, 18.0));
         if st.mac_edit.as_ref().is_some_and(|(k, _)| *k == i) {

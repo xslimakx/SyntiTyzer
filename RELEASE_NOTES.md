@@ -5,7 +5,9 @@
 - Sample and Granular oscillators keep up to 20 seconds (before: 4). Long samples make presets and projects larger.
 
 **Granular**
-- New controls: SCAN, PITCH, P.RAND, REVERSE, JITTER, SHAPE, WIDTH. At their default positions the sound is the same as before.
+- New controls: SCAN, PITCH, P.RAND, REVERSE, JITTER, WINDOW, SKEW, WIDTH. At their default positions the sound is the same as before.
+- Unison works on grains.
+- The matrix can modulate the grain controls, and the macros.
 - The grains are shown on the waveform while a note plays.
 
 **Comfort**

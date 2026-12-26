@@ -1277,15 +1277,46 @@ fn granular_extra_controls_do_what_they_say() {
     // the other controls stay sane
     for k in [-1.0f32, 1.0] {
         let x = run(&|p| {
-            p.osc[0].g_shape = k;
+            p.osc[0].g_skew = k;
+            p.osc[0].g_win = 0.0;
             p.osc[0].g_rev = 1.0;
             p.osc[0].g_jit = 1.0;
             p.osc[0].g_prand = 1.0;
         });
         assert!(rms(&x.0[24000..]) > 0.01);
     }
-    for shape in [-1.0f32, -0.3, 0.0, 0.3, 1.0] {
-        assert!(grain_window(0.0, shape).abs() < 1e-4 && grain_window(0.9999, shape) < 0.01, "window edges click at {shape}");
-        assert!((0..100).all(|i| (0.0..=1.0001).contains(&grain_window(i as f32 / 100.0, shape))));
+    for (w, k) in [(0.0, -1.0), (0.0, 1.0), (0.5, 0.3), (1.0, 0.0), (1.0, -1.0f32)] {
+        assert!(grain_window(0.0, w, k).abs() < 1e-4 && grain_window(0.9999, w, k) < 0.02, "window edges click at {w} {k}");
+        assert!((0..100).all(|i| (0.0..=1.0001).contains(&grain_window(i as f32 / 100.0, w, k))));
     }
+    // unison makes the cloud wider without changing its level much
+    let uni = run(&|p| {
+        p.osc[0].uni = 5;
+        p.osc[0].detune = 0.3;
+        p.osc[0].spread = 1.0;
+    });
+    let ratio = rms(&uni.0[24000..40000]) / rms(&plain.0[24000..40000]);
+    assert!((0.4..1.8).contains(&ratio), "unison level {ratio}");
+    assert!(stereo_diff(&uni) > stereo_diff(&plain) + 0.01);
+}
+
+#[test]
+fn matrix_moves_grain_controls_and_macros() {
+    use nyashksynth::params::{ModDst, ModSrc};
+    // the grain destinations are laid out per oscillator, 7 apart, and the list ends with the macros
+    assert_eq!(ModDst::BGScan as usize - ModDst::AGScan as usize, 7);
+    assert_eq!(ModDst::CGScan as usize - ModDst::BGScan as usize, 7);
+    assert_eq!(ModDst::Mac8 as usize, 92);
+    let run = |slots: &[(ModSrc, ModDst)]| {
+        let mut e = engine();
+        e.patch.macros[0] = 1.0;
+        for (i, (src, dst)) in slots.iter().enumerate() {
+            e.patch.slots[i] = SlotP { src: *src, dst: *dst, amount: 1.0, aux: ModSrc::None, curve: 0.0, uni: false };
+        }
+        e.note_on(60, 1.0);
+        render_vec(&mut e, 9600);
+        e.live_sources()[ModSrc::Macro2 as usize]
+    };
+    assert_eq!(run(&[]), 0.0);
+    assert!((run(&[(ModSrc::Macro1, ModDst::Mac2)]) - 1.0).abs() < 1e-3, "macro 1 did not move macro 2");
 }

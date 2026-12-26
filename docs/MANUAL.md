@@ -96,7 +96,10 @@ Choose **Granular** in the mode box. The oscillator plays a cloud of short grain
 * **SIZE** grain length (5-500 ms), **DENSITY** grains per second (up to 256), **SPRAY** random spread of the grain positions.
 * **SCAN** moves the position by itself, starting at POS on every note: 1x is the speed of the recording, negative goes backwards, 0 keeps it still.
 * **PITCH** transposes the grains, **P.RAND** gives every grain its own random pitch, **REVERSE** is the share of grains played backwards.
-* **JITTER** makes the timing uneven (less buzz), **WIDTH** scatters the grains in stereo, **SHAPE** changes the grain envelope (left: sharp hits, middle: soft bell, right: flat and dense).
+* **JITTER** makes the timing uneven (less buzz), **WIDTH** scatters the grains in stereo.
+* **WINDOW** and **SKEW** shape the grain envelope: 100% is a soft bell, lower values flatten the top; SKEW moves the peak towards the start or the end.
+* **UNISON** and **DETUNE** work on grains too: the unison voices share the cloud.
+* The matrix can modulate SCAN, SPRAY, PITCH, P.RAND, WINDOW, SKEW and WIDTH (drag a source onto the knob). Macros can be modulated as well.
 * While a note sounds, the waveform shows the grains where they are reading.
 * Grains play at the key pitch (ROOT shifts it). Overall level is kept steady when you raise density.
 
