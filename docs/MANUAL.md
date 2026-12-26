@@ -82,7 +82,8 @@ Choose **Sample** in the mode box of an oscillator (next to ON).
 
 1. Drag the start / end markers on the waveform, or use the **START / END** knobs (both can be modulated, so you can scan through a sample).
 2. **LOAD SAMPLE** opens the sample browser (your `Noises` folder); you can also drop an audio file on the oscillator (WAV, FLAC, MP3, OGG Vorbis, AIFF, M4A / AAC / ALAC, CAF, MKA; Opus is not supported). The first 20 seconds are used. While you drag a file over the window, every oscillator shows three targets: **WAVETABLE**, **SAMPLE** and **GRANULAR**.
-3. **One-shot / Loop / Ping-pong**; **XFADE** crossfades the loop seam.
+3. **One-shot / Loop / Ping-pong**; **XFADE** crossfades the loop seam. **L.START / L.END** set the loop points inside START..END, so the attack plays once and only the middle repeats. Drag them in the lower half of the waveform; the matrix can modulate them.
+   **Slices**: choose *Transients* (SENS sets how many) or 4 / 8 / 16 / 32 equal parts. Middle C plays slice 1, each key above the next one, at the recorded pitch (ROOT, OCT, SEMI and FINE still apply).
 4. **ROOT** shifts the pitch the sample was recorded at. A sample plays at its original speed on middle C, follows the keyboard, OCT / SEMI / FINE and unison.
 5. Sample oscillators go through the same filters, envelopes and FX as wavetable ones.
 

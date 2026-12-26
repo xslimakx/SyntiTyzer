@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::params::{SampleLoop, SampleSlice};
 use crate::browse::{self, BAct, BItem, BState};
 use crate::engine::{lfo_eval_c, warp_phase};
 use crate::files;
@@ -2112,8 +2113,17 @@ fn osc_knobs(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, r: Rect, o: usi
         mdst(wrp_d);
         knob_s(ui, setter, &op.s_end, "END", cell(x0 + w2, y2, w2), "Sample end / loop end", false);
         mdst([ModDst::AWarp2, ModDst::BWarp2, ModDst::CWarp2][o]);
-        knob_s(ui, setter, &op.s_xfade, "XFADE", cell(x0 + w2 * 2.0, y2, w2), "Loop crossfade length", false);
-        knob_s(ui, setter, &op.s_root, "ROOT", cell(x0 + w2 * 3.0, y2, w2), "Semitone offset of the sample's own pitch", true);
+        let lm = |k: usize| mdst(ModDst::from_index(ModDst::ALStart as usize + o * 2 + k));
+        if op.mode.value() == OscMode::Sample {
+            lm(0);
+            knob_s(ui, setter, &op.s_lstart, "L.START", cell(x0 + w2 * 2.0, y2, w2), "Where the loop jumps back to", false);
+            lm(1);
+            knob_s(ui, setter, &op.s_lend, "L.END", cell(x0 + w2 * 3.0, y2, w2), "Where the loop turns back", false);
+            knob_s(ui, setter, &op.s_xfade, "XFADE", cell(x0 + w2 * 4.0, y2, w2), "Loop crossfade length", false);
+        } else {
+            knob_s(ui, setter, &op.s_xfade, "XFADE", cell(x0 + w2 * 2.0, y2, w2), "Loop crossfade length", false);
+            knob_s(ui, setter, &op.s_root, "ROOT", cell(x0 + w2 * 3.0, y2, w2), "Semitone offset of the sample's own pitch", true);
+        }
     } else if op.mode.value() == OscMode::Spectral {
         knob_s(ui, setter, &op.pos, "WT POS", cell(x0, y2, w2), "Frame the partials are taken from", false);
         knob_s(ui, setter, &op.sp_tilt, "TILT", cell(x0 + w2, y2, w2), "Spectral tilt", true);
@@ -2237,24 +2247,34 @@ fn multi_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shar
 fn sample_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, st: &mut Gui, r: Rect, o: usize, disp: Rect) {
     let op = osc(p, o);
     let data = shared.smp[o].get();
-    let resp = ui.interact(disp, egui::Id::new(("smpdisp", o)), Sense::click_and_drag()).on_hover_text("Drag the markers to set the start and end of the sample.\nDrop an audio file here to load it.");
+    let resp = ui.interact(disp, egui::Id::new(("smpdisp", o)), Sense::click_and_drag()).on_hover_text("Drag in the upper half: start and end. Lower half: loop points.\nDrop an audio file here to load it.");
     let gran = op.mode.value() == OscMode::Granular;
     let (s0, s1) = if gran { (op.s_start.value(), op.s_start.value()) } else { (op.s_start.value(), op.s_end.value()) };
+    let slicing = !gran && op.s_slice.value() != SampleSlice::Off;
+    let looping = !gran && !slicing && op.s_loop.value() != SampleLoop::Off;
+    let (la, lb) = (op.s_lstart.value().max(s0), op.s_lend.value().min(s1));
     let key = egui::Id::new(("smpdrag", o));
     if resp.drag_started() {
         if let Some(pt) = resp.interact_pointer_pos() {
             let x = (pt.x - disp.left()) / disp.width();
-            let which = if gran || (x - s0).abs() <= (x - s1).abs() { 0u8 } else { 1u8 };
+            let which = if gran {
+                0u8
+            } else if looping && pt.y > disp.center().y {
+                if (x - la).abs() <= (x - lb).abs() { 2 } else { 3 }
+            } else {
+                u8::from((x - s0).abs() > (x - s1).abs())
+            };
             ui.data_mut(|d| d.insert_temp(key, which));
         }
     }
     if resp.dragged() {
         if let (Some(pt), Some(which)) = (resp.interact_pointer_pos(), ui.data(|d| d.get_temp::<u8>(key))) {
             let x = ((pt.x - disp.left()) / disp.width()).clamp(0.0, 1.0);
-            if which == 0 {
-                set_f(setter, &op.s_start, if gran { x } else { x.min(s1 - 0.005) });
-            } else {
-                set_f(setter, &op.s_end, x.max(s0 + 0.005));
+            match which {
+                0 => set_f(setter, &op.s_start, if gran { x } else { x.min(s1 - 0.005) }),
+                1 => set_f(setter, &op.s_end, x.max(s0 + 0.005)),
+                2 => set_f(setter, &op.s_lstart, x.clamp(s0, (lb - 0.005).max(s0))),
+                _ => set_f(setter, &op.s_lend, x.clamp((la + 0.005).min(s1), s1)),
             }
         }
     }
@@ -2331,6 +2351,27 @@ fn sample_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Sha
     if let Some(h) = view.head {
         painter.line_segment([Pos2::new(at(h), disp.top()), Pos2::new(at(h), disp.bottom())], Stroke::new(1.5_f32, ACCENT()));
     }
+    if looping {
+        // loop region and its two handles along the bottom
+        let (pa, pb) = (at(la), at(lb.max(la)));
+        painter.rect_filled(Rect::from_min_max(Pos2::new(pa, disp.bottom() - 6.0), Pos2::new(pb, disp.bottom())), CornerRadius::ZERO, ACCENT().gamma_multiply(0.45));
+        for x in [pa, pb] {
+            painter.line_segment([Pos2::new(x, disp.center().y), Pos2::new(x, disp.bottom())], Stroke::new(1.5_f32, ACCENT()));
+        }
+    }
+    if slicing {
+        if let Some(sm) = &data {
+            let (grid, sens) = (op.s_slice.value().grid(), op.s_sens.value());
+            let n = crate::sample::slice_bounds(&sm.onsets, grid, sens, s0, s1, 0).2;
+            for k in 0..n {
+                let x = at(crate::sample::slice_bounds(&sm.onsets, grid, sens, s0, s1, k).0);
+                painter.line_segment([Pos2::new(x, disp.top()), Pos2::new(x, disp.bottom())], Stroke::new(1.0_f32, ACCENT().gamma_multiply(0.8)));
+                if n <= 16 {
+                    painter.text(Pos2::new(x + 3.0, disp.bottom() - 7.0), Align2::LEFT_CENTER, (k + 1).to_string(), mono(8.0), ACCENT());
+                }
+            }
+        }
+    }
     for x in if gran { vec![xa] } else { vec![xa, xb] } {
         painter.line_segment([Pos2::new(x, disp.top()), Pos2::new(x, disp.bottom())], Stroke::new(1.5_f32, WHITE()));
     }
@@ -2353,7 +2394,11 @@ fn sample_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Sha
         ui.painter().text(Pos2::new(rx + 92.0, ty + 132.0), Align2::CENTER_CENTER, "STACK", mono(9.0), DIM());
     } else {
         enum_combo(ui, setter, &op.s_loop, &format!("smploop{o}"), Rect::from_min_size(Pos2::new(rx, ty + 28.0), Vec2::new(122.0, 24.0)));
-        ui.painter().text(Pos2::new(rx + 61.0, ty + 70.0), Align2::CENTER_CENTER, "Plays at its original\npitch on middle C", mono(8.5), DIM());
+        enum_combo(ui, setter, &op.s_slice, &format!("smpslice{o}"), Rect::from_min_size(Pos2::new(rx, ty + 56.0), Vec2::new(122.0, 24.0)));
+        knob_s(ui, setter, &op.s_root, "ROOT", cell(rx, ty + 88.0, 61.0), "Semitone offset of the sample's own pitch", true);
+        if op.s_slice.value() == SampleSlice::Auto {
+            knob_s(ui, setter, &op.s_sens, "SENS", cell(rx + 61.0, ty + 88.0, 61.0), "How many transients become slices", false);
+        }
     }
 }
 

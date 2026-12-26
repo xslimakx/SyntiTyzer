@@ -614,6 +614,18 @@ pub enum ModDst {
     Mac7,
     #[name = "Macro 8"]
     Mac8,
+    #[name = "A Loop Start"]
+    ALStart,
+    #[name = "A Loop End"]
+    ALEnd,
+    #[name = "B Loop Start"]
+    BLStart,
+    #[name = "B Loop End"]
+    BLEnd,
+    #[name = "C Loop Start"]
+    CLStart,
+    #[name = "C Loop End"]
+    CLEnd,
 }
 
 impl ModDst {
@@ -839,6 +851,35 @@ pub enum SampleLoop {
     Loop,
     #[name = "Ping-pong"]
     PingPong,
+}
+
+#[derive(Enum, PartialEq, Eq, Clone, Copy, Debug)]
+pub enum SampleSlice {
+    #[name = "No slices"]
+    Off,
+    #[name = "Transients"]
+    Auto,
+    #[name = "4 slices"]
+    S4,
+    #[name = "8 slices"]
+    S8,
+    #[name = "16 slices"]
+    S16,
+    #[name = "32 slices"]
+    S32,
+}
+
+impl SampleSlice {
+    /// Number of equal parts (0 = cut at transients).
+    pub fn grid(self) -> usize {
+        match self {
+            SampleSlice::Off | SampleSlice::Auto => 0,
+            SampleSlice::S4 => 4,
+            SampleSlice::S8 => 8,
+            SampleSlice::S16 => 16,
+            SampleSlice::S32 => 32,
+        }
+    }
 }
 
 #[derive(Enum, PartialEq, Eq, Clone, Copy, Debug)]
@@ -1512,6 +1553,14 @@ pub struct OscParams {
     pub s_loop: EnumParam<SampleLoop>,
     #[id = "sx"]
     pub s_xfade: FloatParam,
+    #[id = "la"]
+    pub s_lstart: FloatParam,
+    #[id = "lb"]
+    pub s_lend: FloatParam,
+    #[id = "sk"]
+    pub s_slice: EnumParam<SampleSlice>,
+    #[id = "sn"]
+    pub s_sens: FloatParam,
     #[id = "sr"]
     pub s_root: IntParam,
     #[id = "gs"]
@@ -1583,6 +1632,10 @@ impl OscParams {
             mode: EnumParam::new("Mode", OscMode::Wavetable),
             s_start: unit_param("Sample Start", 0.0),
             s_end: unit_param("Sample End", 1.0),
+            s_lstart: unit_param("Loop Start", 0.0),
+            s_lend: unit_param("Loop End", 1.0),
+            s_slice: EnumParam::new("Slices", SampleSlice::Off),
+            s_sens: unit_param("Slice Sensitivity", 0.6),
             s_loop: EnumParam::new("Sample Loop", SampleLoop::Loop),
             s_xfade: unit_param("Loop Crossfade", 0.0),
             s_root: IntParam::new("Sample Root", 0, IntRange::Linear { min: -36, max: 36 }),

@@ -23,7 +23,7 @@ const SWEEP_STEP: usize = 4;
 /// Fade-in of a note that starts from silence (only matters for very steep attack curves).
 const FADEIN_S: f32 = 0.002;
 const K: usize = 16; // control-rate block
-const DSTS: usize = 93;
+const DSTS: usize = 99;
 /// Destinations per oscillator that belong to the grain controls (from `AGScan` on).
 const GRAIN_DSTS: usize = 7;
 const MAX_UNI: usize = 16;
@@ -61,6 +61,10 @@ pub struct OscP {
     pub s_end: f32,
     pub s_loop: SampleLoop,
     pub s_xfade: f32,
+    pub s_lstart: f32,
+    pub s_lend: f32,
+    pub s_slice: crate::params::SampleSlice,
+    pub s_sens: f32,
     pub s_root: f32,
     pub sp_tilt: f32,
     pub sp_shift: f32,
@@ -236,6 +240,10 @@ fn osc_read(o: &OscParams, tbl: Arc<Table>, sample: Option<Arc<NSample>>, multi:
         s_end: o.s_end.value(),
         s_loop: o.s_loop.value(),
         s_xfade: o.s_xfade.value(),
+        s_lstart: o.s_lstart.value(),
+        s_lend: o.s_lend.value(),
+        s_slice: o.s_slice.value(),
+        s_sens: o.s_sens.value(),
         s_root: o.s_root.value() as f32,
         sp_tilt: o.sp_tilt.value(),
         sp_shift: o.sp_shift.value(),
@@ -988,6 +996,8 @@ struct Voice {
     gcount: [u32; 3],
     /// macro values with their own modulation applied
     mac: [f32; NMAC],
+    /// slice mode: the part of the sample this note plays
+    slice: [Option<(f32, f32)>; 3],
     sdir: [[f32; MAX_UNI]; 3],
     sph: [[f32; SH]; 3],
     msel: [Option<Arc<NSample>>; 3],
@@ -1042,6 +1052,7 @@ impl Voice {
             ggap: [1.0; 3],
             gcount: [0; 3],
             mac: [0.0; NMAC],
+            slice: [None; 3],
             sdir: [[1.0; MAX_UNI]; 3],
             sph: [[0.0; SH]; 3],
             msel: [None, None, None],
@@ -1182,6 +1193,9 @@ struct OscRun {
     s1: f32,
     sloop: SampleLoop,
     sxf: f32,
+    /// loop points inside s0..s1
+    l0: f32,
+    l1: f32,
     n: usize,
     inc: [f32; MAX_UNI],
     gl: [f32; MAX_UNI],
@@ -1192,7 +1206,7 @@ struct OscRun {
 
 impl OscRun {
     fn off() -> Self {
-        Self { on: false, mip: 0, pos: 0.0, f0: 0, ff: 0.0, wmode: WarpMode::Off, warp: 0.0, wmode2: WarpMode::Off, warp2: 0.0, smp: false, grn: false, spec: false, kn: 0, sa: [0.0; SH], sb: [0.0; SH], sdk: [0.0; SH], g_len: 1.0, g_rate: 0.0, g_spray: 0.0, g_pos: 0.0, g_norm: 1.0, g_scan: 0.0, g_pitch: 0.0, g_prand: 0.0, g_width: 0.0, g_rev: 0.0, g_win: 1.0, g_skew: 0.0, g_jit: 0.0, s0: 0.0, s1: 1.0, sloop: SampleLoop::Loop, sxf: 0.0, n: 1, inc: [0.0; MAX_UNI], gl: [0.0; MAX_UNI], gr: [0.0; MAX_UNI], mg: [0.0; MAX_UNI] }
+        Self { on: false, mip: 0, pos: 0.0, f0: 0, ff: 0.0, wmode: WarpMode::Off, warp: 0.0, wmode2: WarpMode::Off, warp2: 0.0, smp: false, grn: false, spec: false, kn: 0, sa: [0.0; SH], sb: [0.0; SH], sdk: [0.0; SH], g_len: 1.0, g_rate: 0.0, g_spray: 0.0, g_pos: 0.0, g_norm: 1.0, g_scan: 0.0, g_pitch: 0.0, g_prand: 0.0, g_width: 0.0, g_rev: 0.0, g_win: 1.0, g_skew: 0.0, g_jit: 0.0, s0: 0.0, s1: 1.0, sloop: SampleLoop::Loop, sxf: 0.0, l0: 0.0, l1: 1.0, n: 1, inc: [0.0; MAX_UNI], gl: [0.0; MAX_UNI], gr: [0.0; MAX_UNI], mg: [0.0; MAX_UNI] }
     }
 }
 
@@ -1759,12 +1773,20 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
             }
             r.smp = true;
             let len = smp_len as f32;
-            let a = (op.s_start + md[pos_i]).clamp(0.0, 1.0) * len;
-            let b = (op.s_end + md[wrp_i]).clamp(0.0, 1.0) * len;
+            let slice = if op.mode == OscMode::Sample { v.slice[o] } else { None };
+            let (a, b) = match slice {
+                Some((from, to)) => (from * len, to * len),
+                None => ((op.s_start + md[pos_i]).clamp(0.0, 1.0) * len, (op.s_end + md[wrp_i]).clamp(0.0, 1.0) * len),
+            };
             r.s0 = a.min(len - 9.0);
             r.s1 = b.max(r.s0 + 8.0).min(len - 1.0);
             r.sloop = op.s_loop;
-            r.sxf = (op.s_xfade + md[[23, 24, 43][o]]).clamp(0.0, 1.0) * 0.5 * (r.s1 - r.s0);
+            // a slice loops as a whole; otherwise the loop points apply (kept inside start..end)
+            let lm = ModDst::ALStart as usize + o * 2;
+            let (la, lb) = if slice.is_some() { (r.s0, r.s1) } else { ((op.s_lstart + md[lm]).clamp(0.0, 1.0) * len, (op.s_lend + md[lm + 1]).clamp(0.0, 1.0) * len) };
+            r.l0 = la.max(r.s0).min(r.s1 - 8.0);
+            r.l1 = lb.min(r.s1).max(r.l0 + 8.0);
+            r.sxf = (op.s_xfade + md[[23, 24, 43][o]]).clamp(0.0, 1.0) * 0.5 * (r.l1 - r.l0);
         }
         r.pos = (op.pos + md[pos_i]).clamp(0.0, 1.0);
         let (f0, ff) = op.tbl.frames_at(r.pos);
@@ -2081,25 +2103,28 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
                     let mut pos = v.sp[o][j];
                     let mut dir = v.sdir[o][j];
                     pos += (r.inc[j] * dir) as f64;
-                    let (s0, s1) = (r.s0 as f64, r.s1 as f64);
+                    let (end, ls, le) = (r.s1 as f64, r.l0 as f64, r.l1 as f64);
+                    let sxf = r.sxf as f64;
                     match r.sloop {
                         SampleLoop::Off => {
-                            if pos >= s1 {
-                                pos = s1;
+                            if pos >= end {
+                                pos = end;
                                 dir = 0.0;
                             }
                         }
                         SampleLoop::Loop => {
-                            if pos >= s1 {
-                                pos = s0 + (pos - s1) % (s1 - s0);
+                            if pos >= le {
+                                // the crossfade has already played the first `sxf` of the loop
+                                let back = ls + if r.sxf > 1.0 { sxf } else { 0.0 };
+                                pos = back + (pos - le) % (le - back).max(1.0);
                             }
                         }
                         SampleLoop::PingPong => {
-                            if pos >= s1 {
-                                pos = (2.0 * s1 - pos).max(s0);
+                            if pos >= le {
+                                pos = (2.0 * le - pos).max(ls);
                                 dir = -1.0;
-                            } else if pos <= s0 && dir < 0.0 {
-                                pos = (2.0 * s0 - pos).min(s1);
+                            } else if pos <= ls && dir < 0.0 {
+                                pos = (2.0 * ls - pos).min(le);
                                 dir = 1.0;
                             }
                         }
@@ -2108,10 +2133,10 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
                     v.sdir[o][j] = dir;
                     let mut smp = if dir == 0.0 { 0.0 } else { hermite_read(data, pos) };
                     if r.sloop == SampleLoop::Loop && r.sxf > 1.0 && dir != 0.0 {
-                        let xs = s1 - r.sxf as f64;
+                        let xs = le - sxf;
                         if pos > xs {
                             let g = (((pos - xs) as f32) / r.sxf).clamp(0.0, 1.0);
-                            smp = smp * (1.0 - g).sqrt() + hermite_read(data, r.s0 as f64 + (pos - xs)) * g.sqrt();
+                            smp = smp * (1.0 - g).sqrt() + hermite_read(data, ls + (pos - xs)) * g.sqrt();
                         }
                     }
                     l += smp * r.gl[j];
@@ -2625,6 +2650,19 @@ impl Engine {
                     v.mroot[o] = 0.0;
                 }
             }
+            v.slice[o] = None;
+            let op = &patch.osc[o];
+            if let (Some(sm), OscMode::Sample) = (&op.sample, op.mode) {
+                if op.s_slice != crate::params::SampleSlice::Off {
+                    let k = (note as i32 - 60).rem_euclid(128) as usize;
+                    let n = crate::sample::slice_bounds(&sm.onsets, op.s_slice.grid(), op.s_sens, op.s_start, op.s_end.max(op.s_start), 0).2;
+                    // keys below C3 count backwards from the last slice
+                    let k = if note >= 60 { k } else { (note as i32 - 60).rem_euclid(n as i32) as usize };
+                    let (from, to, _) = crate::sample::slice_bounds(&sm.onsets, op.s_slice.grid(), op.s_sens, op.s_start, op.s_end.max(op.s_start), k);
+                    v.slice[o] = Some((from, to));
+                    v.mroot[o] = note as f32 - 60.0;
+                }
+            }
             if keep_phase(o) {
                 continue;
             }
@@ -2637,7 +2675,7 @@ impl Engine {
                     }
                 }
                 v.sp[o][j] = match (&patch.osc[o].sample, patch.osc[o].mode) {
-                    (Some(sm), OscMode::Sample) => (sm.data.len() as f32 * patch.osc[o].s_start) as f64,
+                    (Some(sm), OscMode::Sample) => (sm.data.len() as f32 * v.slice[o].map_or(patch.osc[o].s_start, |x| x.0)) as f64,
                     _ => match (&v.msel[o], patch.osc[o].mode) {
                         (Some(sm), OscMode::Multisample) => (sm.data.len() as f32 * patch.osc[o].s_start) as f64,
                         _ => 0.0,

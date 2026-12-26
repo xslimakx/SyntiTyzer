@@ -160,7 +160,7 @@ fn test_sample() -> std::sync::Arc<nyashksynth::sample::NSample> {
             k * (ph.sin() + 0.5 * k * (2.0 * ph).sin() + 0.3 * k * k * (3.0 * ph).sin()) * 0.6
         })
         .collect();
-    std::sync::Arc::new(nyashksynth::sample::NSample { name: "test".into(), data })
+    std::sync::Arc::new(nyashksynth::sample::NSample::new("test", data))
 }
 
 fn diff_db(a: &[f32], b: &[f32]) -> f32 {

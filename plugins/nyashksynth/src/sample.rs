@@ -11,9 +11,77 @@ pub const MAX_OSC_SECONDS: usize = 20;
 pub struct NSample {
     pub name: String,
     pub data: Vec<f32>,
+    /// transients found in the data: (position 0..1, strength 0..1), in order; the first is at 0
+    pub onsets: Vec<(f32, f32)>,
+}
+
+/// Longest list of transients kept per sample.
+const MAX_ONSETS: usize = 128;
+
+/// Finds sudden rises of the level (drum hits, note starts).
+fn find_onsets(d: &[f32]) -> Vec<(f32, f32)> {
+    const HOP: usize = 256;
+    if d.len() < HOP * 4 {
+        return vec![(0.0, 1.0)];
+    }
+    // level of each hop, with the highs lifted so that hats and consonants count too
+    let mut prev = 0.0f32;
+    let env: Vec<f32> = d.chunks(HOP).map(|c| {
+        let e = c.iter().map(|&x| {
+            let y = x.abs() * 0.3 + (x - prev).abs();
+            prev = x;
+            y * y
+        }).sum::<f32>() / c.len() as f32;
+        (e.sqrt() * 30.0).ln_1p()
+    }).collect();
+    let rise: Vec<f32> = (0..env.len()).map(|i| (env[i] - if i == 0 { 0.0 } else { env[i - 1] }).max(0.0)).collect();
+    let top = rise.iter().skip(1).fold(0.0f32, |m, &v| m.max(v));
+    let mut out = vec![(0.0f32, 1.0f32)];
+    if top < 0.05 {
+        return out;
+    }
+    // at least 60 ms between two slices
+    let gap = SAMPLE_RATE as usize * 60 / 1000 / HOP;
+    let mut order: Vec<usize> = (gap..rise.len()).filter(|&i| rise[i] > top * 0.04).collect();
+    order.sort_by(|&a, &b| rise[b].total_cmp(&rise[a]));
+    let mut taken: Vec<usize> = Vec::new();
+    for i in order {
+        if taken.len() + 1 >= MAX_ONSETS {
+            break;
+        }
+        if taken.iter().all(|&t| t.abs_diff(i) >= gap) {
+            taken.push(i);
+        }
+    }
+    taken.sort_unstable();
+    // cut one hop early, so the attack stays whole
+    out.extend(taken.iter().map(|&i| (((i * HOP).saturating_sub(HOP / 2)) as f32 / d.len() as f32, (rise[i] / top).min(1.0))));
+    out
+}
+
+/// Slice `k` (wraps round) of the region `s0..s1` (fractions of the sample): (from, to, number of slices).
+/// `grid` 0 cuts at the transients that pass `sens`, any other value cuts into that many equal parts.
+pub fn slice_bounds(onsets: &[(f32, f32)], grid: usize, sens: f32, s0: f32, s1: f32, k: usize) -> (f32, f32, usize) {
+    if grid > 0 {
+        let k = k % grid;
+        let w = (s1 - s0) / grid as f32;
+        return (s0 + w * k as f32, s0 + w * (k + 1) as f32, grid);
+    }
+    let min = (1.0 - sens.clamp(0.0, 1.0)) * 0.9 + 0.04;
+    let cuts = || onsets.iter().filter(move |(p, w)| *w >= min && *p > s0 + 0.001 && *p < s1 - 0.001).map(|(p, _)| *p);
+    let n = cuts().count() + 1;
+    let k = k % n;
+    let from = if k == 0 { s0 } else { cuts().nth(k - 1).unwrap_or(s0) };
+    let to = cuts().nth(k).unwrap_or(s1);
+    (from, to, n)
 }
 
 impl NSample {
+    pub fn new(name: impl Into<String>, data: Vec<f32>) -> NSample {
+        let onsets = find_onsets(&data);
+        NSample { name: name.into(), data, onsets }
+    }
+
     pub fn from_file(path: &std::path::Path) -> Result<NSample, String> {
         Self::from_file_max(path, MAX_SECONDS)
     }
@@ -31,7 +99,7 @@ impl NSample {
             d.iter_mut().for_each(|v| *v *= g);
         }
         let name = path.file_stem().and_then(|x| x.to_str()).unwrap_or("sample").to_string();
-        Ok(NSample { name, data: d })
+        Ok(NSample::new(name, d))
     }
 
     /// `NNS1|name|len|base64(i16)`.
@@ -55,7 +123,7 @@ impl NSample {
             return None;
         }
         let data = (0..len).map(|i| i16::from_le_bytes([bytes[i * 2], bytes[i * 2 + 1]]) as f32 / 32767.0).collect();
-        Some(NSample { name, data })
+        Some(NSample::new(name, data))
     }
 }
 
@@ -317,7 +385,7 @@ impl MultiS {
                     d.truncate(keep);
                 }
                 total += d.len();
-                let a = std::sync::Arc::new(NSample { name: rel.clone(), data: d });
+                let a = std::sync::Arc::new(NSample::new(rel.clone(), d));
                 cache.insert(rel.clone(), a.clone());
                 a
             };
@@ -375,7 +443,7 @@ impl MultiS {
                 return None;
             }
             let data: Vec<f32> = bytes.chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32767.0).collect();
-            regions.push(Region { lo, hi, root, lv, hv, smp: std::sync::Arc::new(NSample { name: String::new(), data }) });
+            regions.push(Region { lo, hi, root, lv, hv, smp: std::sync::Arc::new(NSample::new(String::new(), data)) });
         }
         if regions.is_empty() {
             return None;
@@ -398,7 +466,7 @@ mod multi_tests {
         assert_eq!(note_number("C#3"), Some(49));
         assert_eq!(note_number("db3"), Some(49));
         assert_eq!(note_number("72"), Some(72));
-        let mk = |lo, hi, root| Region { lo, hi, root, lv: 1, hv: 127, smp: std::sync::Arc::new(NSample { name: String::new(), data: vec![0.1; 64] }) };
+        let mk = |lo, hi, root| Region { lo, hi, root, lv: 1, hv: 127, smp: std::sync::Arc::new(NSample::new(String::new(), vec![0.1; 64])) };
         let m = MultiS { name: "t".into(), regions: vec![mk(0, 59, 48), mk(60, 127, 72)] };
         assert_eq!(m.pick(50, 100).unwrap().root, 48);
         assert_eq!(m.pick(100, 100).unwrap().root, 72);
@@ -407,7 +475,7 @@ mod multi_tests {
         soft.hv = 63;
         let mut hard = mk(0, 127, 60);
         hard.lv = 64;
-        hard.smp = std::sync::Arc::new(NSample { name: String::new(), data: vec![0.9; 64] });
+        hard.smp = std::sync::Arc::new(NSample::new(String::new(), vec![0.9; 64]));
         let v = MultiS { name: "v".into(), regions: vec![soft, hard] };
         assert!(v.pick(60, 30).unwrap().smp.data[0] < 0.5);
         assert!(v.pick(60, 110).unwrap().smp.data[0] > 0.5);

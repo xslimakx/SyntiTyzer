@@ -10,6 +10,11 @@
 - The matrix can modulate the grain controls, and the macros.
 - The grains are shown on the waveform while a note plays.
 
+**Sample mode**
+- Separate loop points (L.START / L.END), which the matrix can modulate.
+- Slicing at transients or into 4 / 8 / 16 / 32 parts, played from the keys from middle C up.
+- Fixed: a loop with XFADE jumped at the seam. Loops with XFADE above 0 now sound smoother than before.
+
 **Comfort**
 - While you drag a file over the window, each oscillator offers WAVETABLE, SAMPLE and GRANULAR targets.
 - A playhead in Sample and Multisample mode, and a short animation when a sample is loaded.
