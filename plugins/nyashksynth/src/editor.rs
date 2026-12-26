@@ -81,6 +81,10 @@ pub struct Gui {
     pub multi_target: usize,
     pub ms_sel: usize,
     pub ms_dirty: Option<usize>,
+    /// live grains and read heads of the three oscillators
+    views: [crate::engine::OscView; 3],
+    /// last time the drop zones were on screen (a file dragged over the window)
+    zones_seen: f64,
     osc_clip: Option<(Vec<f32>, String, String)>,
     lfo_grid: [u8; 8],
     lfo_pre: [u8; 8],
@@ -139,12 +143,19 @@ pub fn osc(p: &SynthParams, o: usize) -> &OscParams {
     }
 }
 
+/// Everything the noise / sample browser lists.
+fn noise_exts() -> Vec<&'static str> {
+    let mut v = crate::audio::EXTS.to_vec();
+    v.push("sfz");
+    v
+}
+
 pub const OSC_NAMES: [&str; 3] = ["A", "B", "C"];
 
 fn scan_tables() -> Vec<(BItem, TblSrc)> {
     let mut v: Vec<(BItem, TblSrc)> = NAMES.iter().enumerate().map(|(i, n)| (BItem { name: n.to_string(), cat: "Factory".into(), fav: false, user: false, rating: 0, tags: vec![] }, TblSrc::Builtin(i))).collect();
     if let Some(d) = files::tables_dir() {
-        for e in files::scan(&d, &["wav"]) {
+        for e in files::scan(&d, crate::audio::EXTS) {
             v.push((BItem { name: e.name, cat: e.cat, fav: false, user: true, rating: 0, tags: vec![] }, TblSrc::File(e.path)));
         }
     }
@@ -273,7 +284,7 @@ fn apply_osc_clip(setter: &ParamSetter, p: &SynthParams, shared: &Shared, o: usi
 }
 
 fn load_osc_sample(setter: &ParamSetter, p: &SynthParams, shared: &Shared, o: usize, path: &std::path::Path) -> Result<String, String> {
-    let s = NSample::from_file(path)?;
+    let s = NSample::from_file_max(path, crate::sample::MAX_OSC_SECONDS)?;
     let name = s.name.clone();
     if let Ok(mut g) = osc(p, o).smp.lock() {
         *g = s.encode();
@@ -339,6 +350,8 @@ impl Gui {
             multi_target: 0,
             ms_sel: 0,
             ms_dirty: None,
+            views: Default::default(),
+            zones_seen: -10.0,
             osc_clip: None,
             lfo_grid: [0; 8],
             lfo_pre: [0; 8],
@@ -381,7 +394,7 @@ impl Gui {
             tables: scan_tables(),
             tbs: BState::default(),
             frame_size: 0,
-            noises: files::noises_dir().map(|d| files::scan(&d, &["wav", "sfz"])).unwrap_or_default(),
+            noises: files::noises_dir().map(|d| files::scan(&d, &noise_exts())).unwrap_or_default(),
             nbs: BState::default(),
             edit: None,
             qkeys: Vec::new(),
@@ -447,7 +460,7 @@ impl Gui {
     fn rescan(&mut self) {
         self.presets = presets::list_all();
         self.tables = scan_tables();
-        self.noises = files::noises_dir().map(|d| files::scan(&d, &["wav", "sfz"])).unwrap_or_default();
+        self.noises = files::noises_dir().map(|d| files::scan(&d, &noise_exts())).unwrap_or_default();
     }
 
     fn open_edit(&mut self, shared: &Shared, p: &SynthParams, o: usize) {
@@ -487,6 +500,11 @@ pub fn create(params: Arc<SynthParams>, meters: Arc<Meters>, shared: Arc<Shared>
             begin_frame(&params2, meters.live_sources());
             learn_begin(p, st);
             update_spectrum(st, &meters);
+            st.views = std::array::from_fn(|o| meters.osc_view(o));
+            // moving grains and heads are drawn at full frame rate
+            if meters.voices() > 0 && st.tab == 0 {
+                ctx.request_repaint();
+            }
             theme_frame(ctx, st);
             shared.empty_trash();
             egui::CentralPanel::default().frame(egui::Frame::NONE.fill(BG())).show(ctx, |ui| {
@@ -1127,21 +1145,35 @@ fn master_section(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, meters: &M
 
 // ===================================================================== overlays
 
-/// Drag and drop from a file manager: .wav -> wavetable (or noise over the SUB/NOISE panel), .nyp -> preset.
+/// Drag and drop from a file manager: audio -> wavetable / sample / granular (or noise over the SUB/NOISE panel), .nyp -> preset.
 fn drop_files(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, st: &mut Gui, o: Pos2, now: f64) {
     // the modules where they really are (the order is the user's)
     let (top_r, bot_r) = osc_page_rects(&st.ucfg, o);
     let (area_a, area_b, area_c) = (top_r[1], top_r[2], top_r[3]);
     let area_n = Rect::from_min_max(top_r[0].min + Vec2::new(0.0, 182.0), top_r[0].max);
-    if ui.input(|i| !i.raw.hovered_files.is_empty()) && st.tab == 0 {
+    // every oscillator has three targets while a file is dragged: wavetable / sample / granular
+    let zone = |a: Rect, k: usize| Rect::from_min_size(Pos2::new(a.left(), a.top() + a.height() / 3.0 * k as f32), Vec2::new(a.width(), a.height() / 3.0)).shrink(3.0);
+    let hovering = ui.input(|i| !i.raw.hovered_files.is_empty()) && st.tab == 0 && st.overlay == Overlay::None;
+    let fade = ui.ctx().animate_bool_with_time(egui::Id::new("dropfade"), hovering, 0.15);
+    if hovering {
+        st.zones_seen = now;
+    }
+    if fade > 0.01 && st.tab == 0 && st.overlay == Overlay::None {
         let pos = ui.input(|i| i.pointer.hover_pos());
-        let painter = ui.painter().clone();
-        for (r, label) in [(area_a, "DROP .wav: WAVETABLE A"), (area_b, "DROP .wav: WAVETABLE B"), (area_c, "DROP .wav: WAVETABLE C"), (area_n, "DROP .wav: NOISE SAMPLE")] {
+        let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("dropzones")));
+        let draw = |r: Rect, label: &str| {
             let hot = pos.map_or(false, |q| r.contains(q));
-            painter.rect_stroke(r, rad(6), Stroke::new(if hot { 2.0_f32 } else { 1.0 }, if hot { WHITE() } else { MID() }), StrokeKind::Inside);
-            painter.text(r.center_top() + Vec2::new(0.0, 14.0), Align2::CENTER_CENTER, label, mono(10.0), if hot { WHITE() } else { DIM() });
+            painter.rect_filled(r, rad(6), Color32::from_black_alpha((if hot { 150.0 } else { 205.0 } * fade) as u8));
+            painter.rect_stroke(r, rad(6), Stroke::new(if hot { 2.5_f32 } else { 1.0 }, (if hot { ACCENT() } else { MID() }).gamma_multiply(fade)), StrokeKind::Inside);
+            painter.text(r.center(), Align2::CENTER_CENTER, label, mono(if hot { 13.0 } else { 11.0 }), (if hot { WHITE() } else { DIM() }).gamma_multiply(fade));
+        };
+        for (i, a) in [area_a, area_b, area_c].into_iter().enumerate() {
+            for (k, kind) in ["WAVETABLE", "SAMPLE", "GRANULAR"].iter().enumerate() {
+                draw(zone(a, k), &format!("{kind} {}", OSC_NAMES[i]));
+            }
         }
-        painter.text(Pos2::new(o.x + 560.0, o.y + 560.0), Align2::CENTER_CENTER, "Drop a .nyp preset or a .theme anywhere; a PNG / JPG picture onto a module (or the header = window)", mono(11.0), DIM());
+        draw(area_n.shrink(3.0), "NOISE SAMPLE");
+        painter.text(Pos2::new(o.x + 560.0, o.y + 560.0), Align2::CENTER_CENTER, format!("Audio: {}. Also .nyp, .sfz, .theme, PNG / JPG", crate::audio::EXTS_TEXT), mono(11.0), WHITE().gamma_multiply(fade));
     }
     let mut dropped: Vec<PathBuf> = ui.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
     let mut pos = ui.input(|i| i.pointer.hover_pos()).unwrap_or(area_a.center());
@@ -1255,7 +1287,7 @@ fn drop_files(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Share
                 }
                 Err(e) => msgs.push(format!("preset failed: {e}")),
             }
-        } else if ext == "wav" && matches!(st.overlay, Overlay::Noises) && st.smp_target.is_some() {
+        } else if crate::audio::is_audio(&path) && matches!(st.overlay, Overlay::Noises) && st.smp_target.is_some() {
             // the browser was opened for an IR / oscillator sample / SFZ: the file goes there, not to the noise source
             if let Some(dir) = files::noises_dir() {
                 let _ = std::fs::create_dir_all(&dir);
@@ -1265,7 +1297,7 @@ fn drop_files(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Share
                 }
             }
             match st.smp_target {
-                Some(98) => msgs.push(format!("{stem}.wav copied to the Noises folder (now pick the .sfz that uses it)")),
+                Some(98) => msgs.push(format!("{stem} copied to the Noises folder (now pick the .sfz that uses it)")),
                 Some(99) => match load_ir(p, shared, &path) {
                     Ok(n) => msgs.push(format!("impulse response {n} loaded")),
                     Err(e) => msgs.push(format!("impulse response failed: {e}")),
@@ -1276,7 +1308,7 @@ fn drop_files(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Share
                 },
                 None => {}
             }
-        } else if ext == "wav" {
+        } else if crate::audio::is_audio(&path) {
             let to_noise = area_n.contains(pos) && !matches!(st.overlay, Overlay::Tables(_)) || matches!(st.overlay, Overlay::Noises);
             if to_noise {
                 if let Some(dir) = files::noises_dir() {
@@ -1290,7 +1322,15 @@ fn drop_files(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Share
                     Ok(n) => msgs.push(format!("noise sample {n} loaded")),
                     Err(e) => msgs.push(format!("noise failed: {e}")),
                 }
-            } else if let Some(so) = [(area_a, 0usize), (area_b, 1), (area_c, 2)].iter().find(|(a, i)| a.contains(pos) && !matches!(osc(p, *i).mode.value(), OscMode::Wavetable | OscMode::Spectral)).map(|(_, i)| *i) {
+            } else if let Some((so, gran)) = [(area_a, 0usize), (area_b, 1), (area_c, 2)].iter().find(|(a, _)| a.contains(pos) && st.overlay == Overlay::None).and_then(|(a, i)| {
+                if now - st.zones_seen < 1.0 {
+                    // zones were visible: the third of the module decides (top = wavetable)
+                    (!zone(*a, 0).expand(3.0).contains(pos)).then(|| (*i, zone(*a, 2).expand(3.0).contains(pos)))
+                } else {
+                    // no hover events from the host: the oscillator's mode decides
+                    (!matches!(osc(p, *i).mode.value(), OscMode::Wavetable | OscMode::Spectral)).then(|| (*i, osc(p, *i).mode.value() == OscMode::Granular))
+                }
+            }) {
                 if let Some(dir) = files::noises_dir() {
                     let _ = std::fs::create_dir_all(&dir);
                     let d = dir.join(path.file_name().unwrap_or_default());
@@ -1298,7 +1338,11 @@ fn drop_files(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Share
                         let _ = std::fs::copy(&path, &d);
                     }
                 }
-                match load_osc_sample(setter, p, shared, so, &path) {
+                let loaded = load_osc_sample(setter, p, shared, so, &path);
+                if loaded.is_ok() {
+                    set_e(setter, &osc(p, so).mode, if gran { OscMode::Granular } else { OscMode::Sample });
+                }
+                match loaded {
                     Ok(n) => msgs.push(format!("sample {n} loaded into OSC {}", OSC_NAMES[so])),
                     Err(e) => msgs.push(format!("sample failed: {e}")),
                 }
@@ -1322,7 +1366,7 @@ fn drop_files(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Share
             }
             st.rescan();
         } else {
-            msgs.push(format!("{stem}: only .wav and .nyp files can be dropped"));
+            msgs.push(format!("{stem}: this file type is not supported (audio, .nyp, .sfz, .theme, PNG / JPG)"));
         }
     }
     if let Some(m) = msgs.last() {
@@ -1510,12 +1554,12 @@ fn table_overlay(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Sh
     let y = f.top() + 4.0;
     ui.painter().text(Pos2::new(f.left(), y + 12.0), Align2::LEFT_CENTER, "IMPORT FRAME SIZE", mono(10.0), DIM());
     for (i, (label, v)) in [("AUTO", 0usize), ("256", 256), ("512", 512), ("1024", 1024), ("2048", 2048)].iter().enumerate() {
-        if pill_tip(ui, Rect::from_min_size(Pos2::new(f.left() + 142.0 + 62.0 * i as f32, y), Vec2::new(58.0, 24.0)), label, st.frame_size == *v, "How .wav files are cut into frames. AUTO reads the file header, or uses 2048 samples.") {
+        if pill_tip(ui, Rect::from_min_size(Pos2::new(f.left() + 142.0 + 62.0 * i as f32, y), Vec2::new(58.0, 24.0)), label, st.frame_size == *v, "How audio files are cut into frames. AUTO reads the file header, or uses 2048 samples.") {
             st.frame_size = *v;
         }
     }
-    file_btn(ui, st, Rect::from_min_size(Pos2::new(f.right() - 340.0, y), Vec2::new(124.0, 24.0)), "OPEN FILE...", "Choose a .wav anywhere on your computer: it is loaded into this oscillator (and copied to the wavetable folder)", "Open a wavetable (.wav)", crate::pick::WAVS, false, area.center());
-    if pill_tip(ui, Rect::from_min_size(Pos2::new(f.right() - 210.0, y), Vec2::new(116.0, 24.0)), "OPEN FOLDER", false, "Open the wavetable folder. Drop .wav files in there.") {
+    file_btn(ui, st, Rect::from_min_size(Pos2::new(f.right() - 340.0, y), Vec2::new(124.0, 24.0)), "OPEN FILE...", "Choose an audio file anywhere on your computer: it is loaded into this oscillator (and copied to the wavetable folder)", "Open a wavetable (audio file)", crate::pick::AUDIO, false, area.center());
+    if pill_tip(ui, Rect::from_min_size(Pos2::new(f.right() - 210.0, y), Vec2::new(116.0, 24.0)), "OPEN FOLDER", false, "Open the wavetable folder. Drop audio files in there.") {
         if let Some(d) = files::tables_dir() {
             files::open_folder(&d);
         }
@@ -1551,11 +1595,11 @@ fn noise_overlay(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Sh
     let f = browse::footer(area);
     let y = f.top() + 4.0;
     if want_sfz {
-        file_btn(ui, st, Rect::from_min_size(Pos2::new(f.right() - 340.0, y), Vec2::new(124.0, 24.0)), "OPEN FILE...", "Choose an .sfz anywhere on your computer (its .wav files stay where they are)", "Open a multisample (.sfz)", crate::pick::SFZ, false, area.center());
+        file_btn(ui, st, Rect::from_min_size(Pos2::new(f.right() - 340.0, y), Vec2::new(124.0, 24.0)), "OPEN FILE...", "Choose an .sfz anywhere on your computer (its audio files stay where they are)", "Open a multisample (.sfz)", crate::pick::SFZ, false, area.center());
     } else {
-        file_btn(ui, st, Rect::from_min_size(Pos2::new(f.right() - 340.0, y), Vec2::new(124.0, 24.0)), "OPEN FILE...", "Choose a .wav anywhere on your computer (it is copied to the noise / sample folder)", "Open a sample (.wav)", crate::pick::WAVS, false, area.center());
+        file_btn(ui, st, Rect::from_min_size(Pos2::new(f.right() - 340.0, y), Vec2::new(124.0, 24.0)), "OPEN FILE...", "Choose an audio file anywhere on your computer (it is copied to the noise / sample folder)", "Open a sample (audio file)", crate::pick::AUDIO, false, area.center());
     }
-    if pill_tip(ui, Rect::from_min_size(Pos2::new(f.right() - 210.0, y), Vec2::new(116.0, 24.0)), "OPEN FOLDER", false, "Open the noise folder. Drop .wav files in there.") {
+    if pill_tip(ui, Rect::from_min_size(Pos2::new(f.right() - 210.0, y), Vec2::new(116.0, 24.0)), "OPEN FOLDER", false, "Open the noise folder. Drop audio files in there.") {
         if let Some(d) = files::noises_dir() {
             files::open_folder(&d);
         }
@@ -1563,7 +1607,7 @@ fn noise_overlay(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Sh
     if pill_tip(ui, Rect::from_min_size(Pos2::new(f.right() - 88.0, y), Vec2::new(88.0, 24.0)), "RESCAN", false, "Look for new files now") {
         st.rescan();
     }
-    ui.painter().text(Pos2::new(f.left(), y + 12.0), Align2::LEFT_CENTER, if st.smp_target == Some(98) { "SFZ instruments: put the .sfz and its .wav files in this folder (sub-folders are fine)." } else { "Any .wav file works (first 4 seconds are used). Pitch / key / loop are set in the NOISE section." }, mono(9.5), DIM());
+    ui.painter().text(Pos2::new(f.left(), y + 12.0), Align2::LEFT_CENTER, if st.smp_target == Some(98) { "SFZ instruments: put the .sfz and its .wav files in this folder (sub-folders are fine)." } else { "WAV, FLAC, MP3, OGG, AIFF, M4A... (noise: first 4 s, oscillator: first 20 s)." }, mono(9.5), DIM());
     match act {
         BAct::Pick(i) => {
             if let Some(e) = list.get(i).cloned() {
@@ -1941,7 +1985,7 @@ fn osc_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared
             step = Some(cur_i.map(|i| (i + list_len - 1) % list_len).unwrap_or(0));
         }
         let nr = Rect::from_min_max(Pos2::new(tbar.left() + 22.0, tbar.top()), Pos2::new(tbar.right() - 70.0, tbar.bottom()));
-        let nresp = ui.interact(nr, egui::Id::new(("tblname", o)), Sense::click()).on_hover_text("Open the wavetable browser (factory tables + your .wav files)");
+        let nresp = ui.interact(nr, egui::Id::new(("tblname", o)), Sense::click()).on_hover_text("Open the wavetable browser (factory tables + your audio files)");
         painter.rect_filled(nr, rad(3), if nresp.hovered() { PANEL2() } else { shade(0.003) });
         let shown: String = if wname.chars().count() > 22 { wname.chars().take(21).collect::<String>() + "~" } else { wname.clone() };
         painter.text(nr.center(), Align2::CENTER_CENTER, shown, mono(10.5), WHITE());
@@ -2023,7 +2067,16 @@ fn osc_knobs(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, r: Rect, o: usi
     let y2 = r.top() + 272.0;
     // ---- row 1: unison
     let w1 = ((r.width() - 16.0) / 5.0).floor();
-    if op.mode.value() == OscMode::Spectral {
+    if sm && op.mode.value() == OscMode::Granular {
+        // grains have no unison: the row holds the grain controls instead
+        knob_s(ui, setter, &op.g_pitch, "PITCH", cell(x0, y1, w2), "Pitch of the grains, in semitones", true);
+        knob_s(ui, setter, &op.g_prand, "P.RAND", cell(x0 + w2, y1, w2), "Every grain gets its own random pitch (up to an octave up or down)", false);
+        knob_s(ui, setter, &op.g_rev, "REVERSE", cell(x0 + w2 * 2.0, y1, w2), "How many grains play backwards", false);
+        knob_s(ui, setter, &op.g_jit, "JITTER", cell(x0 + w2 * 3.0, y1, w2), "Uneven timing between grains: less buzz, more cloud", false);
+        knob_s(ui, setter, &op.g_shape, "SHAPE", cell(x0 + w2 * 4.0, y1, w2), "Grain envelope: left = sharp hits, middle = soft bell, right = flat and dense", true);
+        knob_s(ui, setter, &op.g_width, "WIDTH", cell(x0 + w2 * 5.0, y1, w2), "Stereo spread: every grain lands somewhere else between left and right", false);
+        knob_s(ui, setter, &op.s_root, "ROOT", cell(x0 + w2 * 6.0, y1, w2), "Semitone offset of the sample's own pitch", true);
+    } else if op.mode.value() == OscMode::Spectral {
         ui.painter().text(Pos2::new(r.center().x, y1 + 26.0), Align2::CENTER_CENTER, "spectral: 1 voice, 64 partials", mono(9.5), DIM());
     } else {
         knob_s(ui, setter, &op.uni, "UNISON", cell(x0, y1, w1), "Number of unison voices", false);
@@ -2044,7 +2097,7 @@ fn osc_knobs(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, r: Rect, o: usi
         mdst([ModDst::AWarp2, ModDst::BWarp2, ModDst::CWarp2][o]);
         knob_s(ui, setter, &op.g_dens, "DENSITY", cell(x0 + w2 * 2.0, y2, w2), "Grains per second, up to 256", false);
         knob_s(ui, setter, &op.g_spray, "SPRAY", cell(x0 + w2 * 3.0, y2, w2), "Random spread of the grain positions", false);
-        knob_s(ui, setter, &op.s_root, "ROOT", cell(x0 + w2 * 4.0, y2, w2), "Semitone offset of the sample's own pitch", true);
+        knob_s(ui, setter, &op.g_scan, "SCAN", cell(x0 + w2 * 4.0, y2, w2), "The position moves by itself from POS: 1x = speed of the recording, negative = backwards, 0 = still", true);
     } else if sm {
         knob_s(ui, setter, &op.s_start, "START", cell(x0, y2, w2), "Sample start point", false);
         mdst(wrp_d);
@@ -2175,7 +2228,7 @@ fn multi_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shar
 fn sample_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, st: &mut Gui, r: Rect, o: usize, disp: Rect) {
     let op = osc(p, o);
     let data = shared.smp[o].get();
-    let resp = ui.interact(disp, egui::Id::new(("smpdisp", o)), Sense::click_and_drag()).on_hover_text("Drag the markers to set the start and end of the sample.\nDrop a .wav here to load it.");
+    let resp = ui.interact(disp, egui::Id::new(("smpdisp", o)), Sense::click_and_drag()).on_hover_text("Drag the markers to set the start and end of the sample.\nDrop an audio file here to load it.");
     let gran = op.mode.value() == OscMode::Granular;
     let (s0, s1) = if gran { (op.s_start.value(), op.s_start.value()) } else { (op.s_start.value(), op.s_end.value()) };
     let key = egui::Id::new(("smpdrag", o));
@@ -2212,7 +2265,22 @@ fn sample_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Sha
         Some(sm) => {
             let cols = (disp.width() - 4.0) as usize;
             let n = sm.data.len();
-            let amp = disp.height() * 0.42;
+            // a freshly loaded sample grows out of the middle line
+            let now = ui.input(|i| i.time);
+            let born_id = egui::Id::new(("smpborn", o));
+            let ptr = Arc::as_ptr(sm) as usize;
+            let born = match ui.data(|d| d.get_temp::<(usize, f64)>(born_id)) {
+                Some((q, t)) if q == ptr => t,
+                _ => {
+                    ui.data_mut(|d| d.insert_temp(born_id, (ptr, now)));
+                    now
+                }
+            };
+            let grow = (((now - born) / 0.35) as f32).clamp(0.0, 1.0);
+            if grow < 1.0 {
+                ui.ctx().request_repaint();
+            }
+            let amp = disp.height() * 0.42 * (1.0 - (1.0 - grow).powi(3));
             for c in 0..cols {
                 let a = c * n / cols;
                 let b = ((c + 1) * n / cols).max(a + 1).min(n);
@@ -2226,7 +2294,7 @@ fn sample_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Sha
                 }
                 let x = disp.left() + 2.0 + c as f32;
                 let inside = gran || (x >= xa && x <= xb);
-                painter.line_segment([Pos2::new(x, disp.center().y - hi * amp), Pos2::new(x, disp.center().y - lo * amp - 1.0)], Stroke::new(1.0_f32, if inside { WHITE() } else { shade(0.238) }));
+                painter.line_segment([Pos2::new(x, disp.center().y - hi * amp), Pos2::new(x, disp.center().y - lo * amp - 1.0)], Stroke::new(1.0_f32, if gran { shade(0.36) } else if inside { WHITE() } else { shade(0.238) }));
             }
             sm.name.clone()
         }
@@ -2235,6 +2303,25 @@ fn sample_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Sha
             String::new()
         }
     };
+    // the sounding note: grains flicker where they read, the head shows where playback is
+    let view = &st.views[o];
+    let at = |v: f32| disp.left() + 2.0 + (disp.width() - 4.0) * v;
+    if gran {
+        for (i, (pos, level)) in view.grains.iter().enumerate() {
+            if *level <= 0.01 {
+                continue;
+            }
+            let x = at(*pos);
+            // every slot keeps its own height, so the cloud does not collapse into one line
+            let y = disp.top() + disp.height() * (0.15 + 0.7 * (i as f32 * 0.618_034).fract());
+            let h = 3.0 + 9.0 * level;
+            painter.line_segment([Pos2::new(x, y - h), Pos2::new(x, y + h)], Stroke::new(1.5_f32, ACCENT().gamma_multiply(0.25 + 0.75 * level)));
+            painter.circle_filled(Pos2::new(x, y), 1.0 + 2.5 * level, ACCENT().gamma_multiply(0.3 + 0.7 * level));
+        }
+    }
+    if let Some(h) = view.head {
+        painter.line_segment([Pos2::new(at(h), disp.top()), Pos2::new(at(h), disp.bottom())], Stroke::new(1.5_f32, ACCENT()));
+    }
     for x in if gran { vec![xa] } else { vec![xa, xb] } {
         painter.line_segment([Pos2::new(x, disp.top()), Pos2::new(x, disp.bottom())], Stroke::new(1.5_f32, WHITE()));
     }
@@ -2243,13 +2330,13 @@ fn sample_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Sha
     let rx = disp.right() + 6.0;
     let ty = disp.top();
     let _ = r;
-    if pill_tip(ui, Rect::from_min_size(Pos2::new(rx, ty), Vec2::new(122.0, 24.0)), "LOAD SAMPLE", false, "Choose a .wav file (the Noises folder is used as the sample library)") {
+    if pill_tip(ui, Rect::from_min_size(Pos2::new(rx, ty), Vec2::new(122.0, 24.0)), "LOAD SAMPLE", false, "Choose an audio file (the Noises folder is used as the sample library)") {
         st.rescan();
         st.smp_target = Some(o);
         st.overlay = Overlay::Noises;
     }
     if gran {
-        ui.painter().text(Pos2::new(rx + 61.0, ty + 56.0), Align2::CENTER_CENTER, "Grains play at the\nkey pitch. Modulate\nPOS to scan the\nsample.", mono(8.5), DIM());
+        ui.painter().text(Pos2::new(rx + 61.0, ty + 66.0), Align2::CENTER_CENTER, "Play a note to see\nthe grains.\n\nSCAN moves the\nposition by itself.", mono(8.5), DIM());
     } else {
         enum_combo(ui, setter, &op.s_loop, &format!("smploop{o}"), Rect::from_min_size(Pos2::new(rx, ty + 28.0), Vec2::new(122.0, 24.0)));
         ui.painter().text(Pos2::new(rx + 61.0, ty + 70.0), Align2::CENTER_CENTER, "Plays at its original\npitch on middle C", mono(8.5), DIM());
@@ -2796,7 +2883,7 @@ fn noise_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui,
     let is_sample = p.noise_type.value() == NoiseType::Sample;
     let sname = p.noise_sample.lock().map(|g| crate::sample::encoded_name(&g)).unwrap_or_default();
     let label = if is_sample && !sname.is_empty() { sname.chars().take(12).collect() } else { "FILES...".to_string() };
-    if pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 64.0), Vec2::new(r.width() - 16.0 - 52.0, 20.0)), &label, is_sample, "Choose a .wav file from the Noises folder as a noise / sample source") {
+    if pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 64.0), Vec2::new(r.width() - 16.0 - 52.0, 20.0)), &label, is_sample, "Choose an audio file from the Noises folder as a noise / sample source") {
         st.rescan();
         st.smp_target = None;
         st.overlay = Overlay::Noises;
@@ -2846,7 +2933,7 @@ fn sub_noise_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, _shared: 
     } else {
         "FILES...".to_string()
     };
-    if pill_tip(ui, Rect::from_min_size(Pos2::new(x + 208.0, y + 104.0), Vec2::new(128.0, 24.0)), &label, is_sample, "Choose a .wav file from the Noises folder as a noise / sample source") {
+    if pill_tip(ui, Rect::from_min_size(Pos2::new(x + 208.0, y + 104.0), Vec2::new(128.0, 24.0)), &label, is_sample, "Choose an audio file from the Noises folder as a noise / sample source") {
         st.rescan();
         st.smp_target = None;
         st.overlay = Overlay::Noises;

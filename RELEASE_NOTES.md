@@ -1,3 +1,17 @@
+# SyntiTyzer v1.2.0
+
+**More audio formats**
+- WAV, FLAC, MP3, OGG Vorbis, AIFF, M4A / AAC / ALAC, CAF and MKA now load as wavetables, samples, grain sources, noise, impulse responses and inside SFZ instruments. Opus is not supported.
+- Sample and Granular oscillators keep up to 20 seconds (before: 4). Long samples make presets and projects larger.
+
+**Granular**
+- New controls: SCAN, PITCH, P.RAND, REVERSE, JITTER, SHAPE, WIDTH. At their default positions the sound is the same as before.
+- The grains are shown on the waveform while a note plays.
+
+**Comfort**
+- While you drag a file over the window, each oscillator offers WAVETABLE, SAMPLE and GRANULAR targets.
+- A playhead in Sample and Multisample mode, and a short animation when a sample is loaded.
+
 # SyntiTyzer v1.1.3
 
 **No more clicks between notes**

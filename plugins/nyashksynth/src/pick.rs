@@ -124,7 +124,7 @@ fn with_ext(p: PathBuf, ext: &str) -> PathBuf {
 
 pub const PICTURES: Filter = ("Pictures (PNG, JPG)", &["png", "jpg", "jpeg"]);
 pub const THEMES: Filter = ("SyntiTyzer themes", &["theme"]);
-pub const WAVS: Filter = ("WAV audio", &["wav"]);
+pub const AUDIO: Filter = ("Audio files", crate::audio::EXTS);
 pub const PRESETS: Filter = ("SyntiTyzer presets", &["nyp"]);
 pub const SFZ: Filter = ("Multisamples (SFZ)", &["sfz"]);
 

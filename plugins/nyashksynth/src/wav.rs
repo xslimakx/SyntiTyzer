@@ -84,8 +84,14 @@ pub fn parse(b: &[u8]) -> Result<Wav, String> {
 }
 
 pub fn read(path: &std::path::Path) -> Result<Wav, String> {
+    let mut head = [0u8; 12];
+    let is_wav = std::fs::File::open(path).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head)).is_ok() && &head[0..4] == b"RIFF" && &head[8..12] == b"WAVE";
+    if !is_wav {
+        return crate::audio::decode(path);
+    }
     let b = std::fs::read(path).map_err(|e| e.to_string())?;
-    parse(&b)
+    // compressed WAV flavours (ADPCM...) go to the general decoder
+    parse(&b).or_else(|e| crate::audio::decode(path).map_err(|_| e))
 }
 
 /// 32-bit float mono WAV; `clm` adds a Serum-compatible frame-size chunk.

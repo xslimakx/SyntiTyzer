@@ -81,7 +81,7 @@ The reverb has algorithms Plate, Vintage, Nitrous, Basin and **Convolve** (press
 Choose **Sample** in the mode box of an oscillator (next to ON).
 
 1. Drag the start / end markers on the waveform, or use the **START / END** knobs (both can be modulated, so you can scan through a sample).
-2. **LOAD SAMPLE** opens the sample browser (your `Noises` folder); you can also drop a `.wav` on the oscillator. The first 4 seconds are used.
+2. **LOAD SAMPLE** opens the sample browser (your `Noises` folder); you can also drop an audio file on the oscillator (WAV, FLAC, MP3, OGG Vorbis, AIFF, M4A / AAC / ALAC, CAF, MKA; Opus is not supported). The first 20 seconds are used. While you drag a file over the window, every oscillator shows three targets: **WAVETABLE**, **SAMPLE** and **GRANULAR**.
 3. **One-shot / Loop / Ping-pong**; **XFADE** crossfades the loop seam.
 4. **ROOT** shifts the pitch the sample was recorded at. A sample plays at its original speed on middle C, follows the keyboard, OCT / SEMI / FINE and unison.
 5. Sample oscillators go through the same filters, envelopes and FX as wavetable ones.
@@ -94,6 +94,10 @@ Choose **Granular** in the mode box. The oscillator plays a cloud of short grain
 
 * **POS** where in the sample the grains start; modulate it with an LFO or envelope to scan through the sample. The marker on the waveform shows it (drag it), the shaded band is the **SPRAY** range.
 * **SIZE** grain length (5-500 ms), **DENSITY** grains per second (up to 256), **SPRAY** random spread of the grain positions.
+* **SCAN** moves the position by itself, starting at POS on every note: 1x is the speed of the recording, negative goes backwards, 0 keeps it still.
+* **PITCH** transposes the grains, **P.RAND** gives every grain its own random pitch, **REVERSE** is the share of grains played backwards.
+* **JITTER** makes the timing uneven (less buzz), **WIDTH** scatters the grains in stereo, **SHAPE** changes the grain envelope (left: sharp hits, middle: soft bell, right: flat and dense).
+* While a note sounds, the waveform shows the grains where they are reading.
 * Grains play at the key pitch (ROOT shifts it). Overall level is kept steady when you raise density.
 
 ## 8. Arpeggiator pattern editor

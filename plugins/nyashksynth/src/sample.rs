@@ -5,6 +5,8 @@ use crate::wavetable::{b64_decode, b64_encode};
 
 pub const SAMPLE_RATE: u32 = 44100;
 pub const MAX_SECONDS: usize = 4;
+/// Oscillator samples (Sample and Granular mode) may be longer than noise and impulse files.
+pub const MAX_OSC_SECONDS: usize = 20;
 
 pub struct NSample {
     pub name: String,
@@ -13,9 +15,13 @@ pub struct NSample {
 
 impl NSample {
     pub fn from_file(path: &std::path::Path) -> Result<NSample, String> {
+        Self::from_file_max(path, MAX_SECONDS)
+    }
+
+    pub fn from_file_max(path: &std::path::Path, seconds: usize) -> Result<NSample, String> {
         let w = wav::read(path)?;
         let mut d = wav::resample(&w.mono, w.rate, SAMPLE_RATE);
-        d.truncate(SAMPLE_RATE as usize * MAX_SECONDS);
+        d.truncate(SAMPLE_RATE as usize * seconds);
         if d.len() < 64 {
             return Err("sample is too short".into());
         }

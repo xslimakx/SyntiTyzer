@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 pub mod arp;
+pub mod audio;
 pub mod chaos;
 pub mod fxdesc;
 pub mod clip;
@@ -63,6 +64,10 @@ pub struct Meters {
     pub sounding: [std::sync::atomic::AtomicU64; 2],
     /// current value of every modulation source (GUI animation)
     pub live: Vec<AtomicU32>,
+    /// per oscillator `engine::GN` grains: position (high 16 bits) and level (low 16 bits)
+    pub grains: Vec<AtomicU32>,
+    /// per oscillator: read head 0..1 (f32 bits), negative = none
+    pub heads: [AtomicU32; 3],
     /// per LFO: picture x, picture y, phase (f32 bits) for the live position dots
     pub lfo_pos: Vec<AtomicU32>,
     /// MIDI learn: controller -> parameter pointers, applied on the audio thread
@@ -102,6 +107,8 @@ impl Meters {
             panic: std::sync::atomic::AtomicBool::new(false),
             sounding: [std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0)],
             live: (0..N_SRC).map(|_| AtomicU32::new(0)).collect(),
+            grains: (0..3 * engine::GN).map(|_| AtomicU32::new(0)).collect(),
+            heads: std::array::from_fn(|_| AtomicU32::new((-1.0f32).to_bits())),
             lfo_pos: (0..params::NLFO * 3).map(|_| AtomicU32::new(0)).collect(),
             cc_map: std::sync::Mutex::new(Vec::new()),
             last_cc: AtomicU32::new(0),
@@ -113,6 +120,17 @@ impl Meters {
             cap: std::sync::Mutex::new(Vec::with_capacity(512)),
             beat_now: std::sync::atomic::AtomicU64::new(0),
         }
+    }
+    /// Grains and read head of one oscillator, for drawing.
+    pub fn osc_view(&self, o: usize) -> engine::OscView {
+        let mut v = engine::OscView::default();
+        for (i, d) in v.grains.iter_mut().enumerate() {
+            let x = self.grains[o * engine::GN + i].load(Ordering::Relaxed);
+            *d = ((x >> 16) as f32 / 65535.0, (x & 0xffff) as f32 / 65535.0);
+        }
+        let h = f32::from_bits(self.heads[o].load(Ordering::Relaxed));
+        v.head = (h >= 0.0).then_some(h);
+        v
     }
     /// Latest scope samples, oldest first.
     /// Latest output samples for the spectrum analyser, oldest first.
@@ -738,6 +756,13 @@ impl Plugin for NyashkSynth {
             for k in 0..3 {
                 self.meters.lfo_pos[i * 3 + k].store(p3[k].to_bits(), Ordering::Relaxed);
             }
+        }
+        for (o, view) in self.engine.osc_view().iter().enumerate() {
+            for (i, (pos, level)) in view.grains.iter().enumerate() {
+                let packed = ((pos.clamp(0.0, 1.0) * 65535.0) as u32) << 16 | (level.clamp(0.0, 1.0) * 65535.0) as u32;
+                self.meters.grains[o * engine::GN + i].store(packed, Ordering::Relaxed);
+            }
+            self.meters.heads[o].store(view.head.unwrap_or(-1.0).to_bits(), Ordering::Relaxed);
         }
         let mask = self.engine.note_mask();
         self.meters.sounding[0].store(mask as u64, Ordering::Relaxed);

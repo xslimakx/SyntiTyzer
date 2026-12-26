@@ -1230,3 +1230,62 @@ fn every_filter_type_is_stable_and_does_its_job() {
         assert!(closed < open * 0.4, "{ty:?} closed {closed} vs open {open}");
     }
 }
+
+#[test]
+fn granular_extra_controls_do_what_they_say() {
+    use nyashksynth::engine::grain_window;
+    use nyashksynth::params::OscMode;
+    use nyashksynth::sample::NSample;
+    use std::sync::Arc;
+    // first half a 261.6 Hz tone, second half silence: shows where the grains read
+    let f0 = 261.6256f32;
+    let data: Vec<f32> = (0..88200).map(|i| if i < 44100 { (std::f32::consts::TAU * f0 * i as f32 / 44100.0).sin() * 0.8 } else { 0.0 }).collect();
+    let run = |set: &dyn Fn(&mut nyashksynth::engine::Patch)| {
+        let mut e = engine();
+        e.patch.sub_on = false;
+        e.patch.fl[0].on = false;
+        e.patch.osc[1].on = false;
+        e.patch.osc[0].mode = OscMode::Granular;
+        e.patch.osc[0].s_start = 0.25;
+        e.patch.osc[0].g_dens = 40.0;
+        e.patch.osc[0].g_size = 60.0;
+        e.patch.osc[0].g_spray = 0.0;
+        e.patch.osc[0].sample = Some(Arc::new(NSample { name: "t".into(), data: data.clone() }));
+        set(&mut e.patch);
+        e.note_on(60, 1.0);
+        let (mut l, mut r) = (vec![0.0f32; 96000], vec![0.0f32; 96000]);
+        for (a, b) in l.chunks_mut(64).zip(r.chunks_mut(64)) {
+            e.process(a, b);
+        }
+        assert!(l.iter().chain(&r).all(|x| x.is_finite() && x.abs() < 4.0));
+        (l, r)
+    };
+    let plain = run(&|_| {});
+    let stereo_diff = |x: &(Vec<f32>, Vec<f32>)| rms(&x.0.iter().zip(&x.1).map(|(a, b)| a - b).collect::<Vec<_>>());
+    // SCAN at 1x leaves the tone and reaches the silent half
+    let scan = run(&|p| p.osc[0].g_scan = 1.0);
+    assert!(rms(&plain.0[72000..]) > 0.05);
+    // 0.9 to 1.2 s: the playhead is in the silent half (before it wraps round to the start)
+    assert!(rms(&scan.0[43000..58000]) < 0.01, "scan did not move");
+    assert!(rms(&plain.0[43000..58000]) > 0.05);
+    // PITCH moves the grains an octave up
+    let up = run(&|p| p.osc[0].g_pitch = 12.0);
+    let seg = &up.0[24000..40000];
+    assert!(goertzel(seg, f0 * 2.0, 48000.0) > goertzel(seg, f0, 48000.0) * 6.0);
+    // WIDTH makes the two sides different
+    assert!(stereo_diff(&run(&|p| p.osc[0].g_width = 1.0)) > stereo_diff(&plain) + 0.02);
+    // the other controls stay sane
+    for k in [-1.0f32, 1.0] {
+        let x = run(&|p| {
+            p.osc[0].g_shape = k;
+            p.osc[0].g_rev = 1.0;
+            p.osc[0].g_jit = 1.0;
+            p.osc[0].g_prand = 1.0;
+        });
+        assert!(rms(&x.0[24000..]) > 0.01);
+    }
+    for shape in [-1.0f32, -0.3, 0.0, 0.3, 1.0] {
+        assert!(grain_window(0.0, shape).abs() < 1e-4 && grain_window(0.9999, shape) < 0.01, "window edges click at {shape}");
+        assert!((0..100).all(|i| (0.0..=1.0001).contains(&grain_window(i as f32 / 100.0, shape))));
+    }
+}

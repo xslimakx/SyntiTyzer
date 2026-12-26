@@ -1462,6 +1462,20 @@ pub struct OscParams {
     pub g_dens: FloatParam,
     #[id = "gy"]
     pub g_spray: FloatParam,
+    #[id = "gv"]
+    pub g_scan: FloatParam,
+    #[id = "gp"]
+    pub g_pitch: FloatParam,
+    #[id = "gq"]
+    pub g_prand: FloatParam,
+    #[id = "gw"]
+    pub g_width: FloatParam,
+    #[id = "gr"]
+    pub g_rev: FloatParam,
+    #[id = "gh"]
+    pub g_shape: FloatParam,
+    #[id = "gj"]
+    pub g_jit: FloatParam,
     #[id = "xt"]
     pub sp_tilt: FloatParam,
     #[id = "xs"]
@@ -1515,6 +1529,13 @@ impl OscParams {
             g_size: FloatParam::new("Grain Size", 80.0, FloatRange::Skewed { min: 5.0, max: 500.0, factor: FloatRange::skew_factor(-1.0) }).with_unit(" ms").with_step_size(0.1),
             g_dens: FloatParam::new("Grain Density", 30.0, FloatRange::Skewed { min: 1.0, max: 256.0, factor: FloatRange::skew_factor(-1.0) }).with_unit(" /s").with_step_size(0.1),
             g_spray: unit_param("Grain Spray", 0.1),
+            g_scan: FloatParam::new("Grain Scan", 0.0, FloatRange::Linear { min: -2.0, max: 2.0 }).with_unit(" x").with_step_size(0.01),
+            g_pitch: FloatParam::new("Grain Pitch", 0.0, FloatRange::Linear { min: -24.0, max: 24.0 }).with_unit(" st").with_step_size(0.1),
+            g_prand: unit_param("Grain Pitch Random", 0.0),
+            g_width: unit_param("Grain Width", 0.0),
+            g_rev: unit_param("Grain Reverse", 0.0),
+            g_shape: bi_param("Grain Shape", 0.0),
+            g_jit: unit_param("Grain Jitter", 0.0),
             sp_tilt: bi_param("Spectral Tilt", 0.0),
             sp_shift: unit_param("Spectral Shift", 0.0),
             sp_eo: bi_param("Spectral Even/Odd", 0.0),
