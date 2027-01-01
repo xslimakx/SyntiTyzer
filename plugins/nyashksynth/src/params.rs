@@ -1479,6 +1479,24 @@ impl MapP {
     }
 }
 
+/// Output routing of one source: balance between the two filters and the sends to the FX buses.
+#[derive(Params)]
+pub struct SendP {
+    /// 0 = filter 1, 1 = filter 2 (used while the source goes to both)
+    #[id = "bl"]
+    pub bal: FloatParam,
+    #[id = "s1"]
+    pub bus1: FloatParam,
+    #[id = "s2"]
+    pub bus2: FloatParam,
+}
+
+impl SendP {
+    pub fn new() -> Self {
+        Self { bal: unit_param("Filter Balance", 0.5), bus1: unit_param("Send Bus 1", 0.0), bus2: unit_param("Send Bus 2", 0.0) }
+    }
+}
+
 /// OSC MAPPING rows.
 pub const MAP_NAMES: [&str; 6] = ["SUB", "OSC A", "OSC B", "OSC C", "NOISE", "ARP"];
 
@@ -1914,6 +1932,11 @@ pub struct SynthParams {
     /// LEGATO without MONO: a note played while another is held carries its envelopes on
     #[id = "plg"]
     pub poly_legato: BoolParam,
+    /// SUB, OSC A, B, C, NOISE
+    #[nested(array, group = "Output")]
+    pub out: [SendP; 5],
+    #[id = "non"]
+    pub noise_on: BoolParam,
     #[nested(array, group = "Mapping")]
     pub map: [MapP; 6],
     /// BEND down follows BEND up
@@ -2093,6 +2116,8 @@ impl Default for SynthParams {
             macro8: unit_param("Macro 8", 0.0),
             vmode: EnumParam::new("Voice Mode", VoiceMode::Poly),
             poly_legato: BoolParam::new("Poly Legato", false),
+            out: std::array::from_fn(|_| SendP::new()),
+            noise_on: BoolParam::new("Noise On", true),
             map: std::array::from_fn(|_| MapP::new()),
             bend_link: BoolParam::new("Bend Link", true),
             bend_dn: IntParam::new("Bend Down", 2, IntRange::Linear { min: 0, max: 48 }),

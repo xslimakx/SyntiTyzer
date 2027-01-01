@@ -230,6 +230,9 @@ pub struct Patch {
     pub porta_scaled: bool,
     pub porta_curve: f32,
     pub velo_curve: f32,
+    /// per source (A, B, C, SUB, NOISE as in the routing): filter balance and the bus sends
+    pub bal: [f32; 5],
+    pub send: [[f32; 2]; 5],
     pub note_curve: f32,
     pub glide_ms: f32,
     pub bend: f32,
@@ -369,7 +372,7 @@ impl Patch {
             sub_level: p.sub_level.value(),
             sub_pan: p.sub_pan.value(),
             noise: p.noise_level.value(),
-            noise_type: p.noise_type.value(),
+            noise_type: if p.noise_on.value() { p.noise_type.value() } else { NoiseType::None },
             noise_pan: p.noise_pan.value(),
             noise_pitch: p.noise_pitch.value(),
             noise_key: p.noise_key.value(),
@@ -417,6 +420,9 @@ impl Patch {
             porta_scaled: p.porta_scaled.value(),
             porta_curve: p.porta_curve.value(),
             velo_curve: p.velo_curve.value(),
+            // params are ordered SUB, A, B, C, NOISE
+            bal: [1, 2, 3, 0, 4].map(|k| p.out[k].bal.value()),
+            send: [1, 2, 3, 0, 4].map(|k| [p.out[k].bus1.value(), p.out[k].bus2.value()]),
             note_curve: p.note_curve.value(),
             glide_ms: p.glide.value(),
             bend: p.bend.value() as f32,
@@ -1662,7 +1668,7 @@ fn chaos_kind(sh: LfoShape) -> Option<i8> {
     }
 }
 
-fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mut [f32]) {
+fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mut [f32], sends: &mut [[f32; K]; 4]) {
     let m = out_l.len();
     let fs = c.fs;
     let tail_inc = 1.0 / (XFADE_S * fs);
@@ -2369,18 +2375,22 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
         // routing: every source goes to filter 1, filter 2 or straight to the output
         let mut ro = [[0.0f32; 2]; 2];
         let mut dr = [0.0f32; 2];
+        let mut sd = [0.0f32; 4];
         for ch in 0..2 {
             let srcs = [sig[0][ch], sig[1][ch], sig[2][ch], sub[ch], noise[ch]];
             for (i, x) in srcs.iter().enumerate() {
                 let to1 = fcs[0].is_some() && p.fl[0].route[i];
                 let to2 = fcs[1].is_some() && p.fl[1].route[i] && (!p.fl_serial || fcs[0].is_none());
-                let g = if to1 && to2 { 0.5 } else { 1.0 }; // balanced split between the two filters
+                // a source in both filters is split by its balance
+                let (g1, g2) = if to1 && to2 { (1.0 - p.bal[i], p.bal[i]) } else { (1.0, 1.0) };
                 if to1 {
-                    ro[0][ch] += *x * g;
+                    ro[0][ch] += *x * g1;
                 }
                 if to2 {
-                    ro[1][ch] += *x * g;
+                    ro[1][ch] += *x * g2;
                 }
+                sd[ch] += *x * p.send[i][0];
+                sd[2 + ch] += *x * p.send[i][1];
                 if !to1 && !to2 {
                     dr[ch] += *x;
                 }
@@ -2461,6 +2471,9 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
         let or = (f[1] + dr[1]) * ga * fg;
         out_l[s] += ol;
         out_r[s] += or;
+        for k in 0..4 {
+            sends[k][s] += sd[k] * ga * fg;
+        }
     }
     if v.env[0].stage == 0 {
         v.active = false;
@@ -2504,6 +2517,8 @@ pub struct Engine {
     dc_y: [f32; 2],
     pub out_ev: Vec<(u32, bool, u8, f32)>,
     pub(crate) seg_off: usize,
+    /// what the sources send straight into the FX buses during the last `process`: bus 1 L, R, bus 2 L, R
+    pub send: [Vec<f32>; 4],
     counter: u64,
     rng: u32,
     arp: Arp,
@@ -2545,6 +2560,7 @@ impl Engine {
             dc_y: [0.0; 2],
             out_ev: Vec::with_capacity(512),
             seg_off: 0,
+            send: std::array::from_fn(|_| Vec::with_capacity(8192)),
             clip_lane_s: 0.0,
             counter: 0,
             rng: 0x1234_5678,
@@ -3308,6 +3324,10 @@ impl Engine {
 
     pub fn process(&mut self, l: &mut [f32], r: &mut [f32]) {
         self.seg_off = 0;
+        for b in self.send.iter_mut() {
+            b.clear();
+            b.resize(l.len(), 0.0);
+        }
         if !self.patch.arp.hold {
             self.arp.unlatch();
         }
@@ -3401,9 +3421,15 @@ impl Engine {
             let glide_coef = 1.0 - (-(m as f32) / (fs * tau)).exp();
             self.clip_lane_s += (self.clip_lane_t - self.clip_lane_s) * (1.0 - (-(m as f32) / (fs * 0.008)).exp());
             let ctx = Ctx { lane: self.clip_lane_s, fs, bend: self.bend_norm * if self.bend_norm < 0.0 { self.patch.bend_down } else { self.patch.bend }, modwheel: self.modwheel, aftertouch: self.aftertouch, glfo, bpm: self.bpm, glide_coef, tune: 2f32.powf(self.patch.tune / 1200.0) };
+            let mut sends = [[0.0f32; K]; 4];
             for v in self.voices.iter_mut() {
                 if v.active {
-                    render_voice(&self.patch, v, &ctx, &mut l[i..i + m], &mut r[i..i + m]);
+                    render_voice(&self.patch, v, &ctx, &mut l[i..i + m], &mut r[i..i + m], &mut sends);
+                }
+            }
+            for (k, out) in self.send.iter_mut().enumerate() {
+                if let Some(dst) = out.get_mut(self.seg_off + i..self.seg_off + i + m) {
+                    dst.copy_from_slice(&sends[k][..m]);
                 }
             }
             // DC blocker (5 Hz high-pass): pulse waves, shaping and distortion can leave an offset that

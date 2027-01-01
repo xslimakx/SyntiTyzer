@@ -48,6 +48,8 @@ pub struct Gui {
     pub env_tab: usize,
     /// VELO / NOTE curve shown beside the LFO
     pub curve_tab: usize,
+    /// which source's output popup is open (SUB, A, B, C, NOISE)
+    pub out_pop: Option<usize>,
     /// the OSC MAPPING window, and whether it edits velocity ranges
     pub map_open: bool,
     pub map_vel: bool,
@@ -431,6 +433,7 @@ impl Gui {
             mod_tab: 0,
             env_tab: 0,
             curve_tab: 0,
+            out_pop: std::env::var("NYASHK_OUT").ok().and_then(|v| v.parse().ok()),
             map_open: false,
             map_vel: false,
             lfo_tab: 0,
@@ -650,7 +653,7 @@ pub fn create(params: Arc<SynthParams>, meters: Arc<Meters>, shared: Arc<Shared>
                                     {
                                         let _c = CatGuard::new(K::SUB);
                                         let _p = PicGuard::new(PIC::SUB);
-                                        sub_panel(ui, setter, p, Rect::from_min_size(r.min, Vec2::new(r.width(), 176.0)));
+                                        sub_panel(ui, setter, p, st, Rect::from_min_size(r.min, Vec2::new(r.width(), 176.0)));
                                     }
                                     let _c = CatGuard::new(K::NOISE);
                                     let _p = PicGuard::new(PIC::NOISE);
@@ -1959,6 +1962,7 @@ fn osc_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared
     power_btn(ui, setter, &op.on, Pos2::new(r.left() + 16.0, r.top() + 15.0), "Oscillator on / off");
     painter.text(Pos2::new(r.left() + 32.0, r.top() + 15.0), Align2::LEFT_CENTER, format!("OSC {name}"), mono(12.0), if op.on.value() { WHITE() } else { DIM() });
     enum_combo_sz(ui, setter, &op.mode, &format!("oscmode{o}"), Rect::from_min_size(Pos2::new(r.left() + 92.0, r.top() + 4.0), Vec2::new(112.0, 22.0)), 11.0);
+    lower::out_button(ui, setter, p, st, Rect::from_min_size(Pos2::new(r.right() - 76.0, r.top() + 5.0), Vec2::new(22.0, 20.0)), o + 1);
     if pill_tip(ui, Rect::from_min_size(Pos2::new(r.right() - 52.0, r.top() + 5.0), Vec2::new(22.0, 20.0)), "C", false, "COPY: every setting of this oscillator (wavetable / sample included)") {
         let vals: Vec<f32> = op.param_map().iter().map(|(_, ptr, _)| unsafe { ptr.unmodulated_normalized_value() }).collect();
         let w = op.wave.lock().map(|g| g.clone()).unwrap_or_default();
@@ -3041,10 +3045,11 @@ fn filter_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui
 // ===================================================================== sub + noise
 
 /// SUB: a narrow module on the far left (Serum-style).
-fn sub_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, r: Rect) {
+fn sub_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, r: Rect) {
     module_bg(ui, r);
     power_btn(ui, setter, &p.sub_on, Pos2::new(r.left() + 16.0, r.top() + 15.0), "Sub oscillator on / off");
     ui.painter().text(Pos2::new(r.left() + 32.0, r.top() + 15.0), Align2::LEFT_CENTER, "SUB", mono(12.0), if p.sub_on.value() { WHITE() } else { DIM() });
+    lower::out_button(ui, setter, p, st, Rect::from_min_size(Pos2::new(r.right() - 28.0, r.top() + 5.0), Vec2::new(22.0, 20.0)), 0);
     ui.set_opacity(if p.sub_on.value() { 1.0 } else { 0.55 });
     enum_combo_sz(ui, setter, &p.sub_wave, "sub_wave", Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 38.0), Vec2::new(r.width() - 16.0, 22.0)), 10.5);
     let hw = (r.width() - 16.0) / 2.0;
@@ -3058,8 +3063,9 @@ fn sub_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, r: Rect) {
 /// NOISE: a narrow module under the sub.
 fn noise_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, r: Rect) {
     module_bg(ui, r);
-    let on = p.noise_type.value() != NoiseType::None;
-    ui.painter().circle_filled(Pos2::new(r.left() + 16.0, r.top() + 15.0), 4.0, if on { ACCENT() } else { shade(0.236) });
+    let on = p.noise_on.value() && p.noise_type.value() != NoiseType::None;
+    lower::noise_power(ui, setter, p, Pos2::new(r.left() + 16.0, r.top() + 15.0), on);
+    lower::out_button(ui, setter, p, st, Rect::from_min_size(Pos2::new(r.right() - 28.0, r.top() + 5.0), Vec2::new(22.0, 20.0)), 4);
     ui.painter().text(Pos2::new(r.left() + 28.0, r.top() + 15.0), Align2::LEFT_CENTER, "NOISE", mono(12.0), if on { WHITE() } else { DIM() });
     noise_combo(ui, setter, &p.noise_type, "noise_type", Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 38.0), Vec2::new(r.width() - 16.0, 22.0)));
     let is_sample = p.noise_type.value() == NoiseType::Sample;

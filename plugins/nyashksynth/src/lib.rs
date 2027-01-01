@@ -573,6 +573,7 @@ impl Plugin for NyashkSynth {
         if !self.engine.midi_out {
             self.engine.out_ev.clear();
         }
+        self.fx.clear_send(n);
         while pos < n {
             // handle all events at or before `pos`, then render until the next event
             self.engine.seg_off = 0;
@@ -650,6 +651,7 @@ impl Plugin for NyashkSynth {
             let end = next.map(|e| (e.timing() as usize).min(n)).unwrap_or(n).max(pos + 1).min(n);
             self.engine.song_beat = beats0.filter(|_| ctx.transport().playing).map(|b| b + pos as f64 * beat_per_sample);
             self.engine.process(&mut l_all[pos..end], &mut r_all[pos..end]);
+            self.fx.put_send(pos, &self.engine.send);
             if self.engine.midi_out {
                 let ch = (self.params.midi_ch.value().max(1) - 1) as u8;
                 for (off, on, note, vel) in self.engine.out_ev.drain(..) {
@@ -684,6 +686,7 @@ impl Plugin for NyashkSynth {
                 self.fxc[0].apply_mod(&self.fx_mod_s);
                 self.fxc[1].clone_from(&self.fxp[1]);
                 self.fxc[1].apply_mod(&self.fx_mod_s2);
+                self.fx.send_off = s;
                 self.fx.process(&self.fxc[0], &self.fxc[1], route, split, split2, lvl2, &mut l_all[s..e], &mut r_all[s..e]);
                 s = e;
             }

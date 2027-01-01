@@ -1388,9 +1388,37 @@ pub struct FxRack {
     xo: [[[Bq; 2]; 2]; 2], // [low/high][stage][channel]
     xo2: [[[Bq; 2]; 2]; 2],
     tmp: [Vec<f32>; 6],
+    /// direct sends of the sources for the current block (bus 1 L, R, bus 2 L, R) and where
+    /// in it the next `process` call starts
+    send: [Vec<f32>; 4],
+    pub send_off: usize,
+}
+
+/// Mix the part of a send that belongs to this piece into it.
+fn add(dst: &mut [f32], send: &[f32], off: usize) {
+    for (d, x) in dst.iter_mut().zip(send.get(off..).unwrap_or(&[])) {
+        *d += *x;
+    }
 }
 
 impl FxRack {
+    /// Start a host block of `n` samples with silent sends.
+    pub fn clear_send(&mut self, n: usize) {
+        for s in self.send.iter_mut() {
+            s.clear();
+            s.resize(n, 0.0);
+        }
+        self.send_off = 0;
+    }
+
+    pub fn put_send(&mut self, at: usize, send: &[Vec<f32>; 4]) {
+        for (dst, src) in self.send.iter_mut().zip(send) {
+            if let Some(d) = dst.get_mut(at..at + src.len()) {
+                d.copy_from_slice(src);
+            }
+        }
+    }
+
     /// Hand a new impulse response (built on the GUI thread) to both busses.
     pub fn set_ir(&mut self, ir: Option<std::sync::Arc<crate::convolve::ConvIr>>) {
         for b in self.bus.iter_mut() {
@@ -1400,7 +1428,7 @@ impl FxRack {
     }
 
     pub fn new(fs: f32) -> Self {
-        Self { fs, bus: [Chain::new(fs), Chain::new(fs)], main: Chain::new(fs), xo: [[[Bq::default(); 2]; 2]; 2], xo2: [[[Bq::default(); 2]; 2]; 2], tmp: Default::default() }
+        Self { fs, bus: [Chain::new(fs), Chain::new(fs)], main: Chain::new(fs), xo: [[[Bq::default(); 2]; 2]; 2], xo2: [[[Bq::default(); 2]; 2]; 2], tmp: Default::default(), send: std::array::from_fn(|_| Vec::with_capacity(16384)), send_off: 0 }
     }
 
     pub fn reset(&mut self) {
@@ -1422,11 +1450,16 @@ impl FxRack {
                 t.resize(n, 0.0);
             }
         }
+        let off = self.send_off;
         match route {
             FxRoute::Series => {
+                add(l, &self.send[0], off);
+                add(r, &self.send[1], off);
                 if a1 {
                     self.bus[0].process(p1, l, r);
                 }
+                add(l, &self.send[2], off);
+                add(r, &self.send[3], off);
                 if a2 {
                     // bus 2 level: wet mix of the second bus
                     let [t0, t1, ..] = &mut self.tmp;
@@ -1445,8 +1478,16 @@ impl FxRack {
                 let [t0, t1, ..] = &mut self.tmp;
                 t0[..n].copy_from_slice(l);
                 t1[..n].copy_from_slice(r);
+                add(l, &self.send[0], off);
+                add(r, &self.send[1], off);
+                add(&mut t0[..n], &self.send[2], off);
+                add(&mut t1[..n], &self.send[3], off);
                 if a1 {
                     self.bus[0].process(p1, l, r);
+                }
+                if !a2 {
+                    add(l, &self.send[2], off);
+                    add(r, &self.send[3], off);
                 }
                 if a2 {
                     self.bus[1].process(p2, &mut t0[..n], &mut t1[..n]);
@@ -1457,8 +1498,8 @@ impl FxRack {
                             l[i] = (l[i] + t0[i] * g) * norm;
                             r[i] = (r[i] + t1[i] * g) * norm;
                         } else {
-                            l[i] = t0[i];
-                            r[i] = t1[i];
+                            l[i] = t0[i] + self.send[0].get(off + i).copied().unwrap_or(0.0);
+                            r[i] = t1[i] + self.send[1].get(off + i).copied().unwrap_or(0.0);
                         }
                     }
                 }
@@ -1483,6 +1524,10 @@ impl FxRack {
                         }
                     }
                 }
+                add(&mut lo_l[..n], &self.send[0], off);
+                add(&mut lo_r[..n], &self.send[1], off);
+                add(&mut hi_l[..n], &self.send[2], off);
+                add(&mut hi_r[..n], &self.send[3], off);
                 if a1 {
                     self.bus[0].process(p1, &mut lo_l[..n], &mut lo_r[..n]);
                 }
@@ -1533,6 +1578,11 @@ impl FxRack {
                 }
             }
             FxRoute::SplitMs => {
+                // mid / side have no place for a send of their own: both join the input
+                add(l, &self.send[0], off);
+                add(r, &self.send[1], off);
+                add(l, &self.send[2], off);
+                add(r, &self.send[3], off);
                 let [m_l, m_r, s_l, s_r, ..] = &mut self.tmp;
                 for i in 0..n {
                     let (m, s) = ((l[i] + r[i]) * 0.5, (l[i] - r[i]) * 0.5);

@@ -565,3 +565,107 @@ pub fn map_window(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut G
         st.map_open = false;
     }
 }
+
+// ------------------------------------------------------------------ noise power, source outputs
+
+/// NOISE on / off. Switching it on with nothing chosen picks white noise at an audible level.
+pub fn noise_power(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, c: Pos2, on: bool) {
+    let resp = ui.interact(Rect::from_center_size(c, Vec2::splat(18.0)), egui::Id::new("noise_power"), Sense::click()).on_hover_text("Noise on / off");
+    let col = if on { ACCENT() } else if resp.hovered() { WHITE() } else { DIM() };
+    let pa = ui.painter();
+    pa.circle_stroke(c, 6.0, Stroke::new(1.6_f32, col));
+    pa.line_segment([Pos2::new(c.x, c.y - 8.5), Pos2::new(c.x, c.y - 1.5)], Stroke::new(1.8_f32, col));
+    if resp.clicked() {
+        set_b(setter, &p.noise_on, !on);
+        if !on {
+            if p.noise_type.value() == NoiseType::None {
+                set_e(setter, &p.noise_type, NoiseType::White);
+            }
+            if p.noise_level.value() < 0.001 {
+                set_f(setter, &p.noise_level, 0.25);
+            }
+        }
+    }
+}
+
+/// The small button in a source's header and the popup it opens: through the filters
+/// (with the balance between them) or straight to the output, plus the sends to the FX buses.
+/// `row`: SUB, OSC A, B, C, NOISE.
+pub fn out_button(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, br: Rect, row: usize) {
+    let flags: [&BoolParam; 2] = match row {
+        0 => [&p.f1.fl_sub, &p.f2.fl_sub],
+        1 => [&p.f1.fl_a, &p.f2.fl_a],
+        2 => [&p.f1.fl_b, &p.f2.fl_b],
+        3 => [&p.f1.fl_c, &p.f2.fl_c],
+        _ => [&p.f1.fl_noise, &p.f2.fl_noise],
+    };
+    let o = &p.out[row];
+    let filtered = flags[0].value() || flags[1].value();
+    let open = st.out_pop == Some(row);
+    if pill_tip(ui, br, if filtered { "F" } else { "M" }, open, "Output of this source: filter or main, and the sends to the FX buses") {
+        st.out_pop = if open { None } else { Some(row) };
+    }
+    if !open {
+        return;
+    }
+    let screen = ui.ctx().screen_rect();
+    let x = (br.center().x - 80.0).clamp(screen.left() + 4.0, screen.right() - 164.0);
+    let pr = rc(x, br.bottom() + 4.0, 160.0, if filtered { 186.0 } else { 112.0 });
+    egui::Area::new(egui::Id::new(("outpop", row))).order(egui::Order::Foreground).fixed_pos(pr.min).show(ui.ctx(), |ui| {
+        ui.allocate_rect(pr, Sense::click());
+        ui.painter().rect_filled(pr, rad(6), PANEL2());
+        ui.painter().rect_stroke(pr, rad(6), Stroke::new(1.0_f32, MID()), StrokeKind::Inside);
+        if pill_tip(ui, rc(pr.left() + 8.0, pr.top() + 8.0, 70.0, 20.0), "FILTER", filtered, "Through the filters") && !filtered {
+            set_b(setter, flags[0], true);
+        }
+        if pill_tip(ui, rc(pr.left() + 82.0, pr.top() + 8.0, 70.0, 20.0), "MAIN", !filtered, "Past the filters, straight to the output") && filtered {
+            set_b(setter, flags[0], false);
+            set_b(setter, flags[1], false);
+        }
+        let mut y = pr.top() + 36.0;
+        if filtered {
+            let bal = match (flags[0].value(), flags[1].value()) {
+                (true, true) => o.bal.value(),
+                (false, true) => 1.0,
+                _ => 0.0,
+            };
+            // one knob: all the way left = filter 1 only, all the way right = filter 2 only
+            let c = Pos2::new(pr.center().x, y + 28.0);
+            let resp = ui.interact(Rect::from_center_size(c, Vec2::splat(48.0)), egui::Id::new(("outbal", row)), Sense::click_and_drag()).on_hover_text("Balance between filter 1 and filter 2 (drag; double-click = equal)");
+            let mut to = None;
+            if resp.dragged() {
+                to = Some((bal - resp.drag_delta().y / 160.0 + resp.drag_delta().x / 160.0).clamp(0.0, 1.0));
+            }
+            if resp.double_clicked() {
+                to = Some(0.5);
+            }
+            if let Some(v) = to {
+                let (a, b) = (v < 0.995, v > 0.005);
+                if flags[0].value() != a {
+                    set_b(setter, flags[0], a);
+                }
+                if flags[1].value() != b {
+                    set_b(setter, flags[1], b);
+                }
+                set_f(setter, &o.bal, v);
+            }
+            let pa = ui.painter();
+            pa.circle_filled(c, 20.0, shade(0.085));
+            pa.circle_stroke(c, 20.0, Stroke::new(1.0_f32, if resp.hovered() { WHITE() } else { LINE() }));
+            let a = std::f32::consts::PI * (0.75 + 1.5 * bal);
+            pa.line_segment([c + Vec2::new(a.cos(), a.sin()) * 6.0, c + Vec2::new(a.cos(), a.sin()) * 17.0], Stroke::new(3.0_f32, WHITE()));
+            txt(ui, Pos2::new(c.x - 42.0, c.y + 10.0), Align2::CENTER_CENTER, "F1", 10.0, ACCENT());
+            txt(ui, Pos2::new(c.x + 42.0, c.y + 10.0), Align2::CENTER_CENTER, "F2", 10.0, ACCENT());
+            if p.fl_serial.value() && p.f1.fl_on.value() && flags[0].value() && flags[1].value() {
+                txt(ui, Pos2::new(c.x, c.y + 30.0), Align2::CENTER_CENTER, "SER: 1 feeds 2", 8.5, DIM());
+            }
+            y += 70.0;
+        }
+        knob_s(ui, setter, &o.bus1, "BUS 1", cell(pr.left() + 10.0, y, 68.0), "Send straight into FX bus 1", false);
+        knob_s(ui, setter, &o.bus2, "BUS 2", cell(pr.left() + 82.0, y, 68.0), "Send straight into FX bus 2", false);
+    });
+    let (press, at, esc) = ui.input(|i| (i.pointer.any_pressed(), i.pointer.interact_pos(), i.key_pressed(egui::Key::Escape)));
+    if esc || (press && at.is_some_and(|q| !pr.contains(q) && !br.contains(q))) {
+        st.out_pop = None;
+    }
+}
