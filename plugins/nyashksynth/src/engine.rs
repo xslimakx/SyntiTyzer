@@ -223,6 +223,14 @@ pub struct Patch {
     pub macros: [f32; NMAC],
     pub vmode: VoiceMode,
     pub poly_legato: bool,
+    /// (low key, high key, low velocity, high velocity, fold) per MAP row
+    pub map: [(u8, u8, u8, u8, bool); 6],
+    pub bend_down: f32,
+    pub porta_always: bool,
+    pub porta_scaled: bool,
+    pub porta_curve: f32,
+    pub velo_curve: f32,
+    pub note_curve: f32,
     pub glide_ms: f32,
     pub bend: f32,
     pub poly: usize,
@@ -403,6 +411,13 @@ impl Patch {
             macros: p.macros().map(|m| m.value()),
             vmode: p.vmode.value(),
             poly_legato: p.poly_legato.value(),
+            map: std::array::from_fn(|i| { let m = &p.map[i]; (m.lo.value() as u8, m.hi.value() as u8, m.vlo.value() as u8, m.vhi.value() as u8, m.fold.value()) }),
+            bend_down: if p.bend_link.value() { p.bend.value() } else { p.bend_dn.value() } as f32,
+            porta_always: p.porta_always.value(),
+            porta_scaled: p.porta_scaled.value(),
+            porta_curve: p.porta_curve.value(),
+            velo_curve: p.velo_curve.value(),
+            note_curve: p.note_curve.value(),
             glide_ms: p.glide.value(),
             bend: p.bend.value() as f32,
             poly: p.poly.value().clamp(1, VOICES as i32) as usize,
@@ -986,6 +1001,14 @@ struct Voice {
     order: u64,
     freq: f32,
     tfreq: f32,
+    /// OSC MAPPING: sources silenced for this note (bit = MAP row) and their octave folding in semitones
+    muted: u8,
+    fold: [f32; 5],
+    /// portamento: time factor (SCALED) and the curved glide's start, target and progress
+    gscale: f32,
+    gfrom: f32,
+    gto: f32,
+    gpos: f32,
     t: f32,
     env: [Env; NENV],
     ph: [[f32; MAX_UNI]; 3],
@@ -1043,6 +1066,12 @@ impl Voice {
             note: 0,
             vel: 0.0,
             order: 0,
+            muted: 0,
+            fold: [0.0; 5],
+            gscale: 1.0,
+            gfrom: 0.0,
+            gto: 0.0,
+            gpos: 1.0,
             freq: 440.0,
             tfreq: 440.0,
             t: 0.0,
@@ -1579,6 +1608,52 @@ fn hermite_read(d: &[f32], pos: f64) -> f32 {
     ((c3 * f + c2) * f + c1) * f + y0
 }
 
+/// Is a note inside a MAP row, and by how many semitones it is folded into it.
+fn map_note(m: (u8, u8, u8, u8, bool), note: u8, vel: f32) -> (bool, f32) {
+    let (lo, hi, vlo, vhi, fold) = m;
+    let v = (vel * 127.0).round() as u8;
+    if v < vlo || v > vhi {
+        return (false, 0.0);
+    }
+    if note >= lo && note <= hi {
+        return (true, 0.0);
+    }
+    if !fold {
+        return (false, 0.0);
+    }
+    let mut n = note as i32;
+    while n < lo as i32 {
+        n += 12;
+    }
+    while n > hi as i32 {
+        n -= 12;
+    }
+    if n < lo as i32 {
+        return (false, 0.0); // the range is narrower than an octave and misses this pitch class
+    }
+    (true, (n - note as i32) as f32)
+}
+
+/// The VELO curve: 0 = straight, positive = rises early.
+pub fn shape_unit(x: f32, curve: f32) -> f32 {
+    if curve == 0.0 {
+        x
+    } else {
+        x.clamp(0.0, 1.0).powf(2f32.powf(-curve * 3.0))
+    }
+}
+
+fn apply_map(p: &Patch, v: &mut Voice) {
+    v.muted = 0;
+    for row in 0..5 {
+        let (on, fold) = map_note(p.map[row], v.note, v.vel);
+        if !on {
+            v.muted |= 1 << row;
+        }
+        v.fold[row] = fold;
+    }
+}
+
 fn chaos_kind(sh: LfoShape) -> Option<i8> {
     match sh {
         LfoShape::Lorenz => Some(0),
@@ -1592,7 +1667,20 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
     let fs = c.fs;
     let tail_inc = 1.0 / (XFADE_S * fs);
     // glide
-    v.freq += (v.tfreq - v.freq) * c.glide_coef;
+    if p.porta_curve != 0.0 && p.glide_ms > 0.6 {
+        // a curved glide runs for a set time from where it started to the target
+        if v.gto != v.tfreq {
+            v.gfrom = v.freq;
+            v.gto = v.tfreq;
+            v.gpos = 0.0;
+        }
+        v.gpos = (v.gpos + m as f32 / (fs * p.glide_ms * 0.001 * v.gscale)).min(1.0);
+        v.freq = if v.gpos >= 1.0 || v.gfrom <= 0.0 { v.tfreq } else { v.gfrom * (v.tfreq / v.gfrom).powf(shape_unit(v.gpos, p.porta_curve)) };
+    } else if v.gscale != 1.0 {
+        v.freq += (v.tfreq - v.freq) * (1.0 - (1.0 - c.glide_coef).powf(1.0 / v.gscale));
+    } else {
+        v.freq += (v.tfreq - v.freq) * c.glide_coef;
+    }
     v.t += m as f32 / fs;
     // the pitch that sounds, in semitones from C4: glide, master tune and tuning included
     let key_st = 12.0 * (v.freq * c.tune / (p.a4 * 0.594_603_6)).max(1e-6).log2();
@@ -1671,8 +1759,8 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
             ModSrc::Macro6 => mac[5],
             ModSrc::Macro7 => mac[6],
             ModSrc::Macro8 => mac[7],
-            ModSrc::Vel => v.vel,
-            ModSrc::Key => ((v.note as f32 - 60.0) / 60.0).clamp(-1.0, 1.0),
+            ModSrc::Vel => shape_unit(v.vel, p.velo_curve),
+            ModSrc::Key => shape_unit(((v.note as f32 - 60.0) / 60.0).clamp(-1.0, 1.0) * 0.5 + 0.5, p.note_curve) * 2.0 - 1.0,
             ModSrc::ModWheel => c.modwheel,
             ModSrc::Aftertouch => c.aftertouch,
             ModSrc::Random => v.rnd_val,
@@ -1730,7 +1818,7 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
     let mut run = [OscRun::off(), OscRun::off(), OscRun::off()];
     for o in 0..3 {
         let op = &p.osc[o];
-        if !op.on {
+        if !op.on || v.muted & (2 << o) != 0 {
             continue;
         }
         let (pos_i, lvl_i, pit_i, wrp_i, pan_i, bl_i) = [(1, 3, 5, 7, 17, 19), (2, 4, 6, 8, 18, 20), (37, 38, 39, 40, 41, 42)][o];
@@ -1740,7 +1828,7 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
             crate::params::OscTune::Ratio => 12.0 * op.ratio.max(0.01).log2(),
             crate::params::OscTune::Step => p.scale.step_offset(v.note, p.scale_root, op.semi) as f32,
         };
-        let semis = (op.oct * 12) as f32 + tune_st + op.fine * 0.01 + md[pit_i] * 24.0 + c.bend;
+        let semis = (op.oct * 12) as f32 + tune_st + op.fine * 0.01 + md[pit_i] * 24.0 + c.bend + v.fold[o + 1];
         let base = v.freq * c.tune * 2f32.powf(semis / 12.0);
         let r = &mut run[o];
         r.on = true;
@@ -1880,9 +1968,9 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
     }
 
     // ---- sub / noise / filter set-up
-    let sub_level = (p.sub_level + md[15]).clamp(0.0, 1.0);
-    let noise_level = if p.noise_type == NoiseType::None { 0.0 } else { (p.noise + md[16]).clamp(0.0, 1.0) };
-    let sub_inc = v.freq * c.tune * 2f32.powf((p.sub_oct * 12) as f32 / 12.0 + c.bend / 12.0) / fs;
+    let sub_level = if v.muted & 1 != 0 { 0.0 } else { (p.sub_level + md[15]).clamp(0.0, 1.0) };
+    let noise_level = if p.noise_type == NoiseType::None || v.muted & 16 != 0 { 0.0 } else { (p.noise + md[16]).clamp(0.0, 1.0) };
+    let sub_inc = v.freq * c.tune * 2f32.powf((p.sub_oct * 12) as f32 / 12.0 + (c.bend + v.fold[0]) / 12.0) / fs;
     let sub_inc = sub_inc.clamp(0.0, 0.49);
     let comb_len = v.fl[0].comb[0].len();
     let mut fcs: [Option<FilRun>; 2] = [None, None];
@@ -2549,7 +2637,8 @@ impl Engine {
 
     fn trigger(&mut self, idx: usize, note: u8, vel: f32) {
         let tfreq = midi_freq(&self.patch, note as f32);
-        let glide = self.patch.glide_ms > 0.6 && self.last_freq > 0.0;
+        let overlapping = self.voices.iter().take(VOICES).any(|v| v.active && v.key_down) || self.stack.len() > 1;
+        let glide = self.patch.glide_ms > 0.6 && self.last_freq > 0.0 && (self.patch.porta_always || overlapping);
         let start = if glide { self.last_freq } else { tfreq };
         let r1 = self.rand01();
         let r2 = self.rand01();
@@ -2635,6 +2724,11 @@ impl Engine {
         v.order = order;
         v.tfreq = tfreq;
         v.freq = start;
+        v.gfrom = start;
+        v.gto = tfreq;
+        v.gpos = 0.0;
+        v.gscale = if patch.porta_scaled && start > 0.0 { (tfreq / start).log2().abs().max(0.05) } else { 1.0 };
+        apply_map(patch, v);
         v.t = 0.0;
         v.rnd = ((r1 * 4_000_000_000.0) as u32) | 1;
         v.seed = v.rnd;
@@ -2758,7 +2852,7 @@ impl Engine {
                     }
                 }
             }
-        } else if self.patch.arp.on {
+        } else if self.patch.arp.on && map_note(self.patch.map[5], note, vel).0 {
             let hold = self.patch.arp.hold;
             self.arp.press(note, vel, hold);
         } else {
@@ -2823,6 +2917,7 @@ impl Engine {
             if self.patch.vmode == VoiceMode::Legato && held {
                 self.voices[0].tfreq = midi_freq(&self.patch, note as f32);
                 self.voices[0].note = note;
+                apply_map(&self.patch, &mut self.voices[0]);
                 for i in 0..NENV {
                     if self.patch.env[i].relegato {
                         let ep = self.patch.env[i];
@@ -3305,7 +3400,7 @@ impl Engine {
             let tau = if self.patch.glide_ms <= 0.6 { 0.0004 } else { tau };
             let glide_coef = 1.0 - (-(m as f32) / (fs * tau)).exp();
             self.clip_lane_s += (self.clip_lane_t - self.clip_lane_s) * (1.0 - (-(m as f32) / (fs * 0.008)).exp());
-            let ctx = Ctx { lane: self.clip_lane_s, fs, bend: self.bend_norm * self.patch.bend, modwheel: self.modwheel, aftertouch: self.aftertouch, glfo, bpm: self.bpm, glide_coef, tune: 2f32.powf(self.patch.tune / 1200.0) };
+            let ctx = Ctx { lane: self.clip_lane_s, fs, bend: self.bend_norm * if self.bend_norm < 0.0 { self.patch.bend_down } else { self.patch.bend }, modwheel: self.modwheel, aftertouch: self.aftertouch, glfo, bpm: self.bpm, glide_coef, tune: 2f32.powf(self.patch.tune / 1200.0) };
             for v in self.voices.iter_mut() {
                 if v.active {
                     render_voice(&self.patch, v, &ctx, &mut l[i..i + m], &mut r[i..i + m]);

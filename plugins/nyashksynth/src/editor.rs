@@ -46,6 +46,11 @@ pub struct Gui {
     /// SOUND page modulation area: 0..3 = ENV 1-4, 4..11 = LFO 1-8
     pub mod_tab: usize,
     pub env_tab: usize,
+    /// VELO / NOTE curve shown beside the LFO
+    pub curve_tab: usize,
+    /// the OSC MAPPING window, and whether it edits velocity ranges
+    pub map_open: bool,
+    pub map_vel: bool,
     pub lfo_tab: usize,
     /// the main menu (header) is open
     pub menu_open: bool,
@@ -425,6 +430,9 @@ impl Gui {
             copy_menu: false,
             mod_tab: 0,
             env_tab: 0,
+            curve_tab: 0,
+            map_open: false,
+            map_vel: false,
             lfo_tab: 0,
             menu_open: false,
             ucfg: {
@@ -660,7 +668,7 @@ pub fn create(params: Arc<SynthParams>, meters: Arc<Meters>, shared: Arc<Shared>
                                 }
                             }
                         }
-                        mod_row(ui, setter, p, &shared, &meters, st, &bot_r, now);
+                        mod_row(ui, setter, p, &shared, &meters, st, &bot_r, o, now);
                         if st.layout_edit {
                             layout_overlay(ui, st, &top_r, &bot_r, now);
                         }
@@ -705,7 +713,7 @@ pub fn create(params: Arc<SynthParams>, meters: Arc<Meters>, shared: Arc<Shared>
                     _ => {
                         let _c = CatGuard::new(K::VOICE);
                         let _p = PicGuard::new(PIC::GLOBAL);
-                        let c = page_panel(ui, if st.set_page == 1 { "THEME & LAYOUT" } else { "SETTINGS" }, rect(14.0, 56.0, 1430.0, 690.0));
+                        let c = page_panel(ui, if st.set_page == 1 { "THEME & LAYOUT" } else { "SETTINGS" }, rect(14.0, 56.0, 1430.0, 714.0));
                         // sub-pages: general settings | theme & layout
                         for (k, (n, tip)) in [("GENERAL", "Tuning, MIDI, sound quality, MIDI bindings"), ("THEME & LAYOUT", "Colours, pictures, roundness, module order: make your own look, save it as a theme and share the file")].iter().enumerate() {
                             if pill_tip(ui, Rect::from_min_size(Pos2::new(c.right() - 290.0 + 150.0 * k as f32 - if k == 0 { 30.0 } else { 0.0 }, c.top() - 34.0), Vec2::new(if k == 0 { 110.0 } else { 140.0 }, 22.0)), n, st.set_page == k, tip) {
@@ -725,21 +733,16 @@ pub fn create(params: Arc<SynthParams>, meters: Arc<Meters>, shared: Arc<Shared>
 
                 if matches!(st.tab, 6 | 3 | 2) {
                     let (_, bot_r) = osc_page_rects(&st.ucfg, o);
-                    mod_row(ui, setter, p, &shared, &meters, st, &bot_r, now);
+                    mod_row(ui, setter, p, &shared, &meters, st, &bot_r, o, now);
                 }
 
-                // ================================================= bottom strip: sources, macros, voice
+                // ================================================= performance bar
                 {
-                    let _c = CatGuard::new(K::MACRO);
+                    let _c = CatGuard::new(K::VOICE);
                     let _p = PicGuard::new(PIC::MACROS);
-                    strip(ui, setter, p, st, rect(14.0, 752.0, 1430.0, 80.0), now);
+                    lower::bottom_bar(ui, setter, p, &meters, st, o);
                 }
-                if p.show_wheels.value() {
-                    wheels_panel(ui, setter, p, &meters, rect(14.0, 838.0, 118.0, 54.0));
-                    keyboard(ui, &meters, rect(138.0, 840.0, 1306.0, 50.0));
-                } else {
-                    keyboard(ui, &meters, rect(14.0, 840.0, 1430.0, 50.0));
-                }
+                lower::map_window(ui, setter, p, st, o);
 
                 // ================================================= overlays
                 learn_end(p, st, &meters, now);
@@ -801,23 +804,31 @@ pub fn create(params: Arc<SynthParams>, meters: Arc<Meters>, shared: Arc<Shared>
 
 /// The modulators under a page: envelopes, LFOs and voicing.
 #[allow(clippy::too_many_arguments)]
-fn mod_row(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, meters: &Meters, st: &mut Gui, bot_r: &[Rect; 3], now: f64) {
+#[path = "lower.rs"]
+mod lower;
+
+fn mod_row(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, meters: &Meters, st: &mut Gui, bot_r: &[Rect; 3], o: Pos2, now: f64) {
+    {
+        let _c = CatGuard::new(K::MACRO);
+        let _p = PicGuard::new(PIC::MACROS);
+        lower::macros(ui, setter, p, st, Rect::from_min_size(o + Vec2::new(14.0, 398.0), Vec2::new(162.0, 372.0)), now);
+    }
     for (m, r) in bot_r.iter().enumerate() {
         match m {
             0 => {
                 let _c = CatGuard::new(K::ENV);
                 let _p = PicGuard::new(PIC::ENV);
-                env_module(ui, setter, p, st, *r, now);
+                lower::env_module(ui, setter, p, st, *r);
             }
             1 => {
                 let _c = CatGuard::new(K::LFO);
                 let _p = PicGuard::new(PIC::LFO);
-                lfo_module(ui, setter, p, shared, meters, st, *r);
+                lower::lfo_module(ui, setter, p, shared, meters, st, *r);
             }
             _ => {
                 let _c = CatGuard::new(K::VOICE);
                 let _p = PicGuard::new(PIC::VOICING);
-                voicing_module(ui, setter, p, st, *r);
+                lower::voicing_module(ui, setter, p, meters, st, *r, now);
             }
         }
     }
@@ -1862,9 +1873,9 @@ fn osc_page_rects(c: &UiCfg, o: Pos2) -> ([Rect; 5], [Rect; 3]) {
         x += theme::TOP_W[m] + 6.0;
     }
     let mut bot = [Rect::NOTHING; 3];
-    let mut x = 14.0;
+    let mut x = 182.0;
     for &m in &c.bot {
-        bot[m] = Rect::from_min_size(Pos2::new(o.x + x, o.y + 400.0), Vec2::new(theme::BOT_W[m], 346.0));
+        bot[m] = Rect::from_min_size(Pos2::new(o.x + x, o.y + 398.0), Vec2::new(theme::BOT_W[m], 372.0));
         x += theme::BOT_W[m] + 6.0;
     }
     (top, bot)
@@ -3319,66 +3330,6 @@ fn mod_tab_chip(ui: &mut Ui, p: &SynthParams, rr: Rect, label: &str, src: ModSrc
     resp.clicked()
 }
 
-/// ENV module: tabs ENV 1-4, the curve, A H D S R and the slopes in one row.
-fn env_module(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, r: Rect, now: f64) {
-    module_bg(ui, r);
-    let tabs = [ModSrc::Env1, ModSrc::Env2, ModSrc::Env3, ModSrc::Env4];
-    let tw = 62.0;
-    for (k, src) in tabs.iter().enumerate() {
-        let tr = Rect::from_min_size(Pos2::new(r.left() + 6.0 + k as f32 * (tw + 2.0), r.top() + 6.0), Vec2::new(tw, 24.0));
-        if mod_tab_chip(ui, p, tr, &format!("ENV {}", k + 1), *src, st.env_tab == k, ACCENT(), if k == 0 { "Envelope 1: the volume of every note" } else { "Envelope" }) {
-            st.env_tab = k;
-        }
-    }
-    let i = st.env_tab.min(3);
-    let c = Rect::from_min_max(Pos2::new(r.left() + 4.0, r.top() + 40.0), Pos2::new(r.right() - 4.0, r.bottom() - 4.0));
-    env_big(ui, setter, p, st, c, i, now);
-}
-
-/// LFO module: tabs LFO 1-8 and the editor of the shown one.
-fn lfo_module(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, meters: &Meters, st: &mut Gui, r: Rect) {
-    module_bg(ui, r);
-    let tw = ((r.width() - 12.0) / 8.0 - 2.0).min(66.0);
-    for k in 0..8 {
-        let tr = Rect::from_min_size(Pos2::new(r.left() + 6.0 + k as f32 * (tw + 2.0), r.top() + 6.0), Vec2::new(tw, 24.0));
-        if mod_tab_chip(ui, p, tr, &format!("LFO {}", k + 1), lfo_src(k), st.lfo_tab == k, MODC(), "LFO") {
-            st.lfo_tab = k;
-        }
-    }
-    let c = Rect::from_min_max(Pos2::new(r.left() + 6.0, r.top() + 46.0), Pos2::new(r.right() - 6.0, r.bottom() - 6.0));
-    lfo_cards(ui, setter, p, shared, meters, st, c, vec![st.lfo_tab.min(7)]);
-}
-
-/// VOICING module: poly / mono / legato, voices, portamento, bend, tune; the low end and the
-/// output spectrum.
-fn voicing_module(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, r: Rect) {
-    module_bg(ui, r);
-    let pa = ui.painter().clone();
-    pa.text(Pos2::new(r.left() + 12.0, r.top() + 15.0), Align2::LEFT_CENTER, "VOICING", mono(12.0), WHITE());
-    let mono_on = p.vmode.value() != VoiceMode::Poly;
-    let legato_on = p.vmode.value() == VoiceMode::Legato || (!mono_on && p.poly_legato.value());
-    let bw = (r.width() - 24.0) / 2.0;
-    let set = |mono: bool, legato: bool| {
-        set_e(setter, &p.vmode, match (mono, legato) { (false, _) => VoiceMode::Poly, (true, false) => VoiceMode::Mono, (true, true) => VoiceMode::Legato });
-        set_b(setter, &p.poly_legato, legato && !mono);
-    };
-    if pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 38.0), Vec2::new(bw, 22.0)), "MONO", mono_on, "One voice. Off = every note has its own voice") {
-        set(!mono_on, legato_on);
-    }
-    if pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 16.0 + bw, r.top() + 38.0), Vec2::new(bw, 22.0)), "LEGATO", legato_on, "Tied notes do not restart the envelopes. Works with MONO and without it") {
-        set(mono_on, !legato_on);
-    }
-    let kw = (r.width() - 16.0) / 4.0;
-    let ky = r.top() + 66.0;
-    knob_s(ui, setter, &p.poly, "VOICES", cell(r.left() + 8.0, ky, kw), "Maximum number of simultaneous notes", false);
-    knob_s(ui, setter, &p.glide, "PORTA", cell(r.left() + 8.0 + kw, ky, kw), "Portamento (glide) time", false);
-    knob_s(ui, setter, &p.bend, "BEND", cell(r.left() + 8.0 + kw * 2.0, ky, kw), "Pitch-bend range in semitones", false);
-    knob_s(ui, setter, &p.tune, "TUNE", cell(r.left() + 8.0 + kw * 3.0, ky, kw), "Master tune in cents", true);
-    pa.hline(r.left() + 10.0..=r.right() - 10.0, r.top() + 138.0, Stroke::new(1.0_f32, LINE()));
-    let out = Rect::from_min_max(Pos2::new(r.left() + 4.0, r.top() + 142.0), Pos2::new(r.right() - 4.0, r.bottom() - 4.0));
-    out_panel(ui, setter, p, st, out);
-}
-
 #[allow(dead_code)]
 /// SOUND page, bottom: the modulators as tabs (ENV 1-4, LFO 1-8) with one big editor, and the
 /// output / low-end panel next to it.
@@ -3898,21 +3849,9 @@ fn lfo_tab(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, 
 }
 
 /// LFO cards side by side in `c` (one card fills the whole width).
-fn lfo_cards(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, meters: &Meters, st: &mut Gui, c: Rect, idx: Vec<usize>) {
-    let cnt = idx.len().max(1) as f32;
-    let wo = (c.width() - 10.0 * (cnt - 1.0)) / cnt;
-    for (slot, i) in idx.into_iter().enumerate() {
-        let l = &p.lfo[i];
-        let xo = c.left() + (wo + 10.0) * slot as f32;
-        // every LFO sits on its own quiet card, with 8 px of air inside
-        let (x, w) = (xo + 8.0, wo - 16.0);
-        let lnow = ui.input(|i| i.time);
-        let card = Rect::from_min_max(Pos2::new(xo, c.top() - 6.0), Pos2::new(xo + wo, c.top() + 278.0));
-        ui.painter().rect_filled(card, rad(6), shade(0.018));
-        ui.painter().rect_stroke(card, rad(6), Stroke::new(1.0_f32, shade(0.085)), StrokeKind::Inside);
-        source_chip(ui, setter, p, st, Rect::from_min_size(Pos2::new(x, c.top() - 1.0), Vec2::new(48.0, 24.0)), &format!("LFO {}", i + 1), lfo_src(i), "Drag this onto any knob", lnow);
-        crate::menus::enum_menu(ui, setter, &l.shape, &format!("lfoshape{i}"), Rect::from_min_size(Pos2::new(x + 52.0, c.top() - 1.0), Vec2::new(w - 52.0, 24.0)), 12.0, crate::menus::lfo_cat);
-        let d = Rect::from_min_size(Pos2::new(x, c.top() + 28.0), Vec2::new(w, 92.0));
+/// The shape of one LFO with its live position; a Custom shape is drawn here with the mouse.
+fn lfo_curve(ui: &mut Ui, p: &SynthParams, shared: &Shared, meters: &Meters, st: &mut Gui, i: usize, d: Rect) {
+    let l = &p.lfo[i];
         let shape = l.shape.value();
         let curve = shared.lfo[i].get();
         if shape == LfoShape::Custom {
@@ -4030,6 +3969,23 @@ fn lfo_cards(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared
                 shared.lfo[i].set(Some(Arc::new(cv)));
             }
         }
+}
+
+fn lfo_cards(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, meters: &Meters, st: &mut Gui, c: Rect, idx: Vec<usize>) {
+    let cnt = idx.len().max(1) as f32;
+    let wo = (c.width() - 10.0 * (cnt - 1.0)) / cnt;
+    for (slot, i) in idx.into_iter().enumerate() {
+        let l = &p.lfo[i];
+        let xo = c.left() + (wo + 10.0) * slot as f32;
+        // every LFO sits on its own quiet card, with 8 px of air inside
+        let (x, w) = (xo + 8.0, wo - 16.0);
+        let lnow = ui.input(|i| i.time);
+        let card = Rect::from_min_max(Pos2::new(xo, c.top() - 6.0), Pos2::new(xo + wo, c.top() + 278.0));
+        ui.painter().rect_filled(card, rad(6), shade(0.018));
+        ui.painter().rect_stroke(card, rad(6), Stroke::new(1.0_f32, shade(0.085)), StrokeKind::Inside);
+        source_chip(ui, setter, p, st, Rect::from_min_size(Pos2::new(x, c.top() - 1.0), Vec2::new(48.0, 24.0)), &format!("LFO {}", i + 1), lfo_src(i), "Drag this onto any knob", lnow);
+        crate::menus::enum_menu(ui, setter, &l.shape, &format!("lfoshape{i}"), Rect::from_min_size(Pos2::new(x + 52.0, c.top() - 1.0), Vec2::new(w - 52.0, 24.0)), 12.0, crate::menus::lfo_cat);
+        lfo_curve(ui, p, shared, meters, st, i, Rect::from_min_size(Pos2::new(x, c.top() + 28.0), Vec2::new(w, 92.0)));
         let ky = c.top() + 128.0;
         let kw = w / 3.0;
         if l.sync.value() {
@@ -4339,79 +4295,6 @@ fn pattern_editor(ui: &mut Ui, p: &SynthParams, r: Rect) {
 }
 
 // ===================================================================== bottom strip
-
-/// Bottom strip (Serum-style): the 8 macros, the other modulation sources, ARP / CLIP.
-fn strip(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, r: Rect, now: f64) {
-    let pa = ui.painter().clone();
-    module_back(ui, r);
-    // macros: knob + a drag chip under each
-    let mw = 58.0;
-    let msrc = [ModSrc::Macro1, ModSrc::Macro2, ModSrc::Macro3, ModSrc::Macro4, ModSrc::Macro5, ModSrc::Macro6, ModSrc::Macro7, ModSrc::Macro8];
-    for (i, m) in p.macros().iter().enumerate() {
-        let x = r.left() + 8.0 + mw * i as f32;
-        mdst(ModDst::from_index(ModDst::Mac1 as usize + i));
-        knob_r(ui, setter, *m, "", cell(x, r.top() + 2.0, mw), "Macro: drag its chip onto knobs, then this one knob moves them all", false, 13.0);
-        let cr = Rect::from_min_size(Pos2::new(x + 3.0, r.bottom() - 22.0), Vec2::new(mw - 6.0, 18.0));
-        if st.mac_edit.as_ref().is_some_and(|(k, _)| *k == i) {
-            // renaming: a text field in place of the chip
-            let mut done = false;
-            if let Some((_, txt)) = st.mac_edit.as_mut() {
-                let te = egui::TextEdit::singleline(txt).font(mono(9.5)).margin(egui::Margin::symmetric(3, 1)).char_limit(14);
-                let resp = ui.put(cr, te);
-                if !resp.has_focus() && !resp.lost_focus() {
-                    resp.request_focus();
-                }
-                done = resp.lost_focus();
-            }
-            if done {
-                if let Some((k, txt)) = st.mac_edit.take() {
-                    if !ui.input(|inp| inp.key_pressed(egui::Key::Escape)) {
-                        crate::params::set_macro_name(p, k, &txt);
-                    }
-                }
-            }
-        } else {
-            let name = crate::params::macro_name(p, i);
-            let resp = source_chip(ui, setter, p, st, cr, &name, msrc[i], "Macro (double-click to rename)", now);
-            if resp.double_clicked() {
-                st.mac_edit = Some((i, if name.starts_with("MACRO ") { String::new() } else { name }));
-            }
-        }
-    }
-    let x0 = r.left() + 8.0 + mw * 8.0 + 8.0;
-    pa.vline(x0 - 4.0, r.top() + 8.0..=r.bottom() - 8.0, Stroke::new(1.0_f32, LINE()));
-    let chips: [(&str, ModSrc, &str); 12] = [
-        ("VELO", ModSrc::Vel, "Note velocity"),
-        ("NOTE", ModSrc::Key, "Note pitch"),
-        ("AFTER", ModSrc::Aftertouch, "Channel aftertouch"),
-        ("WHEEL", ModSrc::ModWheel, "Mod wheel (CC1)"),
-        ("BEND", ModSrc::Bend, "Pitch wheel"),
-        ("RANDOM", ModSrc::Random, "Random value per note"),
-        ("OSC A", ModSrc::OscA, "Output of oscillator A"),
-        ("OSC B", ModSrc::OscB, "Output of oscillator B"),
-        ("OSC C", ModSrc::OscC, "Output of oscillator C"),
-        ("FILT 1", ModSrc::Filt1, "Output of filter 1"),
-        ("FILT 2", ModSrc::Filt2, "Output of filter 2"),
-        ("LANE", ModSrc::ClipLane, "Automation lane of the active clip"),
-    ];
-    let cw = 52.0;
-    for (n, (label, src, tip)) in chips.iter().enumerate() {
-        let (row, col) = (n / 6, n % 6);
-        let rr = Rect::from_min_size(Pos2::new(x0 + (cw + 4.0) * col as f32, r.top() + 10.0 + 30.0 * row as f32), Vec2::new(cw, 24.0));
-        source_chip(ui, setter, p, st, rr, label, *src, tip, now);
-    }
-    // ARP / CLIP: open the sequencer view, lit while running
-    let ax = x0 + (cw + 4.0) * 6.0 + 10.0;
-    pa.vline(ax - 6.0, r.top() + 8.0..=r.bottom() - 8.0, Stroke::new(1.0_f32, LINE()));
-    for (k, (n, prm, tip)) in [("ARP", &p.arp_on, "Arpeggiator"), ("CLIP", &p.clip_on, "Clip sequencer")].iter().enumerate() {
-        let y = r.top() + 10.0 + 30.0 * k as f32;
-        power_btn(ui, setter, prm, Pos2::new(ax + 10.0, y + 12.0), &format!("{tip} on / off"));
-        if pill_tip(ui, Rect::from_min_size(Pos2::new(ax + 24.0, y), Vec2::new(56.0, 24.0)), n, st.tab == 4, &format!("Open / close the {} editor", tip.to_lowercase())) {
-            st.tab = if st.tab == 4 { 0 } else { 4 };
-        }
-    }
-    pa.text(Pos2::new(ax + 94.0, r.center().y), Align2::LEFT_CENTER, "drag ENV / LFO tabs, MACRO and these chips onto any knob", mono(9.5), DIM());
-}
 
 /// The main menu: a small panel under the menu button.
 fn main_menu(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, st: &mut Gui, o: Pos2, now: f64) {
@@ -4930,29 +4813,6 @@ fn wheel(ui: &mut Ui, r: Rect, id: &str, pos: f32, out: &std::sync::atomic::Atom
     let fill = Rect::from_x_y_ranges((r.left() + 3.0)..=(r.right() - 3.0), y.min(y0)..=y.max(y0));
     pn.rect_filled(fill, rad(1), shade(0.238));
     pn.rect_filled(Rect::from_center_size(Pos2::new(r.center().x, y), Vec2::new(r.width() - 4.0, 6.0)), rad(2), WHITE());
-}
-
-fn wheels_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, meters: &Meters, r: Rect) {
-    let lab = |ui: &mut Ui, x: f32, y: f32, t: &str| {
-        ui.painter().text(Pos2::new(x, y), Align2::LEFT_CENTER, t, mono(8.5), DIM());
-    };
-    lab(ui, r.left(), r.top() + 11.0, "OCT");
-    spinner(ui, setter, &p.kb_octave, Rect::from_min_size(Pos2::new(r.left() + 28.0, r.top() + 1.0), Vec2::new(44.0, 22.0)), "kb_oct", "Keyboard octave shift (click, drag or use the mouse wheel; double-click = 0)");
-    lab(ui, r.left(), r.top() + 39.0, "SEMI");
-    spinner(ui, setter, &p.kb_transpose, Rect::from_min_size(Pos2::new(r.left() + 28.0, r.top() + 29.0), Vec2::new(44.0, 22.0)), "kb_semi", "Transpose in semitones (affects MIDI input and the on-screen keys)");
-    let bend = f32::from_bits(meters.bend_val.load(std::sync::atomic::Ordering::Relaxed));
-    let modw = f32::from_bits(meters.mod_val.load(std::sync::atomic::Ordering::Relaxed));
-    let wh = r.height() - 12.0;
-    let semis = bend * p.bend.value() as f32;
-    let bend_txt = if semis.abs() >= 9.95 { format!("{semis:+.0}") } else { format!("{semis:+.1}") };
-    let mod_txt = format!("{}", (modw * 127.0).round() as i32);
-    let br = Rect::from_min_size(Pos2::new(r.left() + 78.0, r.top()), Vec2::new(18.0, wh));
-    let mr = Rect::from_min_size(Pos2::new(r.left() + 100.0, r.top()), Vec2::new(18.0, wh));
-    wheel(ui, br, "wheel_bend", bend * 0.5 + 0.5, &meters.gui_bend, Some(0.5), &format!("Pitch wheel: {bend_txt} semitones (range {} st, set by BEND).\nFollows your keyboard's pitch bend, springs back. Double-click = centre.", p.bend.value()));
-    wheel(ui, mr, "wheel_mod", modw, &meters.gui_mod, None, &format!("Mod wheel: {mod_txt} / 127.\nFollows CC 1 of your keyboard. It does nothing by itself: drag the WHEEL chip (bottom strip) onto any knob.\nDouble-click = 0."));
-    let tcol = |active: bool| if active { WHITE() } else { DIM() };
-    ui.painter().text(Pos2::new(br.center().x, r.bottom() - 4.0), Align2::CENTER_CENTER, &bend_txt, mono(8.0), tcol(semis.abs() > 0.05));
-    ui.painter().text(Pos2::new(mr.center().x, r.bottom() - 4.0), Align2::CENTER_CENTER, &mod_txt, mono(8.0), tcol(modw > 0.004));
 }
 
 fn keyboard(ui: &mut Ui, meters: &Meters, r: Rect) {

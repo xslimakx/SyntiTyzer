@@ -1390,3 +1390,22 @@ fn slices_play_from_their_own_keys() {
         }
     }
 }
+
+#[test]
+fn key_mapping_silences_or_folds_a_note() {
+    let mut e = engine();
+    e.patch.sub_on = false;
+    // every source starts at C4, so a C2 has nothing to play
+    for m in e.patch.map.iter_mut() {
+        m.0 = 60;
+    }
+    e.note_on(36, 1.0);
+    assert!(render(&mut e, 4800) < 1e-4, "a note outside every range must be silent");
+    let mut e = engine();
+    for m in e.patch.map.iter_mut() {
+        m.0 = 60;
+        m.4 = true;
+    }
+    e.note_on(36, 1.0);
+    assert!(render(&mut e, 4800) > 0.01, "with FOLD the note is moved into the range and sounds");
+}

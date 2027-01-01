@@ -32,7 +32,7 @@ pub mod sample;
 pub mod shared;
 pub mod wav;
 pub mod wavelib;
-mod wavetable;
+pub mod wavetable;
 
 use engine::{Engine, Patch};
 use fx::{ChainPatch, FxPatch, FxRack};

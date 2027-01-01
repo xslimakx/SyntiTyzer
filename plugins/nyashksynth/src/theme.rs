@@ -500,7 +500,7 @@ pub fn delete(name: &str) -> bool {
 pub const TOP_MODS: [&str; 5] = ["SUB / NOISE", "OSC A", "OSC B", "OSC C", "FILTER"];
 pub const BOT_MODS: [&str; 3] = ["ENVELOPES", "LFOS", "VOICING"];
 pub const TOP_W: [f32; 5] = [128.0, 307.0, 307.0, 307.0, 357.0];
-pub const BOT_W: [f32; 3] = [470.0, 620.0, 328.0];
+pub const BOT_W: [f32; 3] = [398.0, 650.0, 202.0];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct UiCfg {

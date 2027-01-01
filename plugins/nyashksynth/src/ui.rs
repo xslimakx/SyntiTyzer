@@ -429,6 +429,15 @@ pub struct KnobEv {
 }
 
 #[allow(clippy::too_many_arguments)]
+thread_local! {
+    static BARE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The next knob is drawn without its value box and label.
+pub fn bare_next() {
+    BARE.with(|b| b.set(true));
+}
+
 pub fn knob_r<P: Param>(ui: &mut Ui, setter: &ParamSetter, p: &P, label: &str, cell: Rect, tooltip: &str, bipolar: bool, r: f32) -> KnobEv {
     knob_impl(ui, setter, p, label, cell, tooltip, bipolar, r, false)
 }
@@ -768,6 +777,10 @@ fn knob_impl<P: Param>(ui: &mut Ui, setter: &ParamSetter, p: &P, label: &str, ce
     painter.circle_filled(pt(body * 0.80, norm), 1.5, WHITE());
     painter.circle_filled(pt(body * 0.30, norm), 1.5, WHITE());
 
+    // a bare knob: the caller shows the value (and name) elsewhere
+    if BARE.with(|b| b.replace(false)) {
+        return ev;
+    }
     // value + label (click the value box to type a number)
     let val = match desc {
         Some(d) => d.text(norm),
