@@ -17,6 +17,7 @@ pub mod engine;
 mod editor;
 mod browse;
 mod fxui;
+mod menus;
 mod wavedit;
 pub mod fx;
 pub mod params;
@@ -30,7 +31,8 @@ pub mod formula;
 pub mod sample;
 pub mod shared;
 pub mod wav;
-pub mod wavetable;
+pub mod wavelib;
+mod wavetable;
 
 use engine::{Engine, Patch};
 use fx::{ChainPatch, FxPatch, FxRack};
@@ -645,6 +647,7 @@ impl Plugin for NyashkSynth {
                 next = ctx.next_event();
             }
             let end = next.map(|e| (e.timing() as usize).min(n)).unwrap_or(n).max(pos + 1).min(n);
+            self.engine.song_beat = beats0.filter(|_| ctx.transport().playing).map(|b| b + pos as f64 * beat_per_sample);
             self.engine.process(&mut l_all[pos..end], &mut r_all[pos..end]);
             if self.engine.midi_out {
                 let ch = (self.params.midi_ch.value().max(1) - 1) as u8;

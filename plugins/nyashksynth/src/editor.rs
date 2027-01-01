@@ -38,6 +38,7 @@ pub enum Overlay {
 
 pub enum TblSrc {
     Builtin(usize),
+    Lib(&'static str),
     File(PathBuf),
 }
 
@@ -102,6 +103,8 @@ pub struct Gui {
     pub last_cc_seen: u32,
     pub pmap: Vec<(String, nih_plug::params::internals::ParamPtr)>,
     pub fx_drag: Option<usize>,
+    /// oscillator whose unison settings are open
+    pub uni_pop: Option<usize>,
     pub fx_menu: bool,
     pub fx_mig: u32,
     pub fx_auto: usize,
@@ -154,7 +157,12 @@ fn noise_exts() -> Vec<&'static str> {
 pub const OSC_NAMES: [&str; 3] = ["A", "B", "C"];
 
 fn scan_tables() -> Vec<(BItem, TblSrc)> {
-    let mut v: Vec<(BItem, TblSrc)> = NAMES.iter().enumerate().map(|(i, n)| (BItem { name: n.to_string(), cat: "Factory".into(), fav: false, user: false, rating: 0, tags: vec![] }, TblSrc::Builtin(i))).collect();
+    let item = |n: &str, cat: &str| BItem { name: n.to_string(), cat: cat.into(), fav: false, user: false, rating: 0, tags: vec![] };
+    let mut v: Vec<(BItem, TblSrc)> = Vec::new();
+    for (k, cat) in crate::wavelib::CATS.iter().enumerate() {
+        v.extend(NAMES.iter().enumerate().filter(|(i, _)| crate::wavelib::factory_cat(*i) == *cat).map(|(i, n)| (item(n, cat), TblSrc::Builtin(i))));
+        v.extend(crate::wavelib::LIB.iter().filter(|e| e.0 == k).map(|e| (item(e.1, cat), TblSrc::Lib(e.1))));
+    }
     if let Some(d) = files::tables_dir() {
         for e in files::scan(&d, crate::audio::EXTS) {
             v.push((BItem { name: e.name, cat: e.cat, fav: false, user: true, rating: 0, tags: vec![] }, TblSrc::File(e.path)));
@@ -195,6 +203,14 @@ fn use_custom(p: &SynthParams, shared: &Shared, o: usize, name: &str, t: Table) 
 
 fn load_table(setter: &ParamSetter, p: &SynthParams, shared: &Shared, o: usize, src: &TblSrc, frame_size: usize) -> Result<String, String> {
     match src {
+        TblSrc::Lib(name) => {
+            let t = crate::wavelib::build(name).ok_or("unknown wavetable")?;
+            if let Ok(mut g) = osc(p, o).wave.lock() {
+                *g = crate::wavelib::encode(name);
+            }
+            shared.waves[o].set(Some(t));
+            Ok(name.to_string())
+        }
         TblSrc::Builtin(i) => {
             use_builtin(setter, p, shared, o, *i);
             Ok(NAMES[*i].to_string())
@@ -369,6 +385,7 @@ impl Gui {
             last_cc_seen: 0,
             pmap: Vec::new(),
             fx_drag: None,
+            uni_pop: std::env::var("NYASHK_UNI").ok().and_then(|v| v.parse().ok()),
             fx_menu: false,
             fx_mig: 0,
             fx_auto: 0,
@@ -870,7 +887,7 @@ fn header(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, s
     let _ = time;
     painter.hline(o.x + 14.0..=o.x + BASE_W - 14.0, o.y + 49.0, Stroke::new(1.0_f32, LINE()));
     // ---- view tabs (Serum-style): OSC, MIX, FX, MATRIX, GLOBAL
-    let views: [(&str, usize, &str); 6] = [("OSC", 0, "Oscillators, filters, envelopes, LFOs"), ("MIX", 6, "Mixer: levels, panning and routing of every source"), ("FX", 3, "Effect rack: two buses, any order"), ("MATRIX", 2, "Modulation matrix: every route"), ("SEQ", 4, "Arpeggiator and clip sequencer"), ("GLOBAL", 5, "Tuning, MIDI, bindings, all LFOs, theme")];
+    let views: [(&str, usize, &str); 5] = [("OSC", 0, "Oscillators, filters, envelopes, LFOs"), ("MIX", 6, "Mixer: levels, panning and routing of every source"), ("FX", 3, "Effect rack: two buses, any order"), ("MATRIX", 2, "Modulation matrix: every route"), ("GLOBAL", 5, "Tuning, MIDI, bindings, all LFOs, theme")];
     for (k, (n, t, tip)) in views.iter().enumerate() {
         let r = rect(166.0 + k as f32 * 56.0, 13.0, 54.0, 28.0);
         let resp = ui.interact(r, egui::Id::new(("view", k)), Sense::click()).on_hover_text(*tip);
@@ -1941,19 +1958,20 @@ fn osc_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared
     }
     ui.set_opacity(if op.on.value() { 1.0 } else { 0.55 });
     // pitch column: OCT / SEM (or HARM, RATIO, STEP) / FIN / tuning mode
+    let pw = ((r.width() - 16.0 - 12.0) / 4.0).floor();
     let px = r.left() + 8.0;
-    let pw = 44.0;
-    val_box(ui, setter, &op.oct, Rect::from_min_size(Pos2::new(px, r.top() + 38.0), Vec2::new(pw, 30.0)), "OCT", "Octave");
+    let pr = |k: usize| Rect::from_min_size(Pos2::new(px + (pw + 4.0) * k as f32, r.top() + 29.0), Vec2::new(pw, 30.0));
+    val_box(ui, setter, &op.oct, pr(0), "OCT", "Octave");
     match op.tune_mode.value() {
-        OscTune::Semitone => val_box(ui, setter, &op.semi, Rect::from_min_size(Pos2::new(px, r.top() + 72.0), Vec2::new(pw, 30.0)), "SEM", "Semitones"),
-        OscTune::Step => val_box(ui, setter, &op.semi, Rect::from_min_size(Pos2::new(px, r.top() + 72.0), Vec2::new(pw, 30.0)), "STEP", "Steps of the KEY LOCK scale (GLOBAL page)"),
-        OscTune::Harmonic => val_box(ui, setter, &op.harm, Rect::from_min_size(Pos2::new(px, r.top() + 72.0), Vec2::new(pw, 30.0)), "HARM", "Harmonic number: 1 = played pitch, 2 = octave up, 3 = octave + fifth ..."),
-        OscTune::Ratio => val_box(ui, setter, &op.ratio, Rect::from_min_size(Pos2::new(px, r.top() + 72.0), Vec2::new(pw, 30.0)), "RATIO", "Frequency ratio to the played pitch"),
+        OscTune::Semitone => val_box(ui, setter, &op.semi, pr(1), "SEM", "Semitones"),
+        OscTune::Step => val_box(ui, setter, &op.semi, pr(1), "STEP", "Steps of the KEY LOCK scale (GLOBAL page)"),
+        OscTune::Harmonic => val_box(ui, setter, &op.harm, pr(1), "HARM", "Harmonic number: 1 = played pitch, 2 = octave up, 3 = octave + fifth ..."),
+        OscTune::Ratio => val_box(ui, setter, &op.ratio, pr(1), "RATIO", "Frequency ratio to the played pitch"),
     }
     mdst([ModDst::APitch, ModDst::BPitch, ModDst::CPitch][o]);
-    val_box(ui, setter, &op.fine, Rect::from_min_size(Pos2::new(px, r.top() + 106.0), Vec2::new(pw, 30.0)), "FIN", "Fine tune in cents (modulation: +-24 semitones)");
+    val_box(ui, setter, &op.fine, pr(2), "FIN", "Fine tune in cents (modulation: +-24 semitones)");
     {
-        let lr = Rect::from_min_size(Pos2::new(px, r.top() + 142.0), Vec2::new(pw, 30.0));
+        let lr = pr(3);
         let resp = ui.interact(lr, egui::Id::new(("tunemode", o)), Sense::click()).on_hover_text("Tuning mode: SEMI (semitones), HARM (harmonic number), RATIO (free ratio), STEP (scale steps). Click to switch.");
         painter.text(Pos2::new(lr.center().x, lr.top() + 5.0), Align2::CENTER_CENTER, "MODE", mono(8.5), DIM());
         let br = Rect::from_min_max(Pos2::new(lr.left(), lr.top() + 11.0), lr.max);
@@ -1966,19 +1984,24 @@ fn osc_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared
         }
     }
     let sm = matches!(op.mode.value(), OscMode::Sample | OscMode::Granular | OscMode::Multisample);
-    let dx = r.left() + 58.0;
+    let dx = r.left() + 8.0;
     if op.mode.value() == OscMode::Multisample || sm {
         // display on the left, the sample controls in a column on the right
-        let disp = Rect::from_min_max(Pos2::new(dx, r.top() + 38.0), Pos2::new(r.right() - 136.0, r.top() + 176.0));
+        let disp = Rect::from_min_max(Pos2::new(dx, r.top() + 64.0), Pos2::new(r.right() - 136.0, r.top() + 196.0));
         if op.mode.value() == OscMode::Multisample {
             multi_panel(ui, setter, p, shared, st, r, o, disp);
         } else {
             sample_panel(ui, setter, p, shared, st, r, o, disp);
         }
     } else {
-        // table bar: < name > (click = browser), EDIT
-        let tbar = Rect::from_min_max(Pos2::new(dx, r.top() + 38.0), Pos2::new(r.right() - 8.0, r.top() + 58.0));
+        let disp = Rect::from_min_max(Pos2::new(dx, r.top() + 64.0), Pos2::new(r.right() - 8.0, r.top() + 174.0));
         let wname = wave_name(p, o);
+        let tbl = cur_table(shared, p, o);
+        if wave_display(ui, setter, disp, op, &tbl, &wname, &format!("wavedisp{o}")) {
+            st.open_edit(shared, p, o);
+        }
+        // name bar under the wave: < name > (menu by category with a preview), EDIT
+        let tbar = Rect::from_min_max(Pos2::new(dx, r.top() + 177.0), Pos2::new(r.right() - 8.0, r.top() + 197.0));
         let list_len = st.tables.len().max(1);
         let cur_i = st.tables.iter().position(|(b, _)| b.name == wname);
         let mut step: Option<usize> = None;
@@ -1986,13 +2009,13 @@ fn osc_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared
             step = Some(cur_i.map(|i| (i + list_len - 1) % list_len).unwrap_or(0));
         }
         let nr = Rect::from_min_max(Pos2::new(tbar.left() + 22.0, tbar.top()), Pos2::new(tbar.right() - 70.0, tbar.bottom()));
-        let nresp = ui.interact(nr, egui::Id::new(("tblname", o)), Sense::click()).on_hover_text("Open the wavetable browser (factory tables + your audio files)");
-        painter.rect_filled(nr, rad(3), if nresp.hovered() { PANEL2() } else { shade(0.003) });
-        let shown: String = if wname.chars().count() > 22 { wname.chars().take(21).collect::<String>() + "~" } else { wname.clone() };
-        painter.text(nr.center(), Align2::CENTER_CENTER, shown, mono(10.5), WHITE());
-        if nresp.clicked() {
-            st.rescan();
-            st.overlay = Overlay::Tables(o);
+        if let Some(i) = table_menu(ui, st, o, nr, &wname) {
+            if i == usize::MAX {
+                st.rescan();
+                st.overlay = Overlay::Tables(o);
+            } else {
+                step = Some(i);
+            }
         }
         if pill_tip(ui, Rect::from_min_size(Pos2::new(nr.right() + 2.0, tbar.top()), Vec2::new(20.0, 20.0)), ">", false, "Next wavetable") {
             step = Some(cur_i.map(|i| (i + 1) % list_len).unwrap_or(0));
@@ -2008,20 +2031,15 @@ fn osc_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared
                 }
             }
         }
-        let disp = Rect::from_min_max(Pos2::new(dx, r.top() + 62.0), Pos2::new(r.right() - 8.0, r.top() + 176.0));
-        let tbl = cur_table(shared, p, o);
-        if wave_display(ui, setter, disp, op, &tbl, &wname, &format!("wavedisp{o}")) {
-            st.open_edit(shared, p, o);
-        }
     }
     // warp row (wavetable / spectral)
-    let wy = r.top() + 182.0;
+    let wy = r.top() + 201.0;
     let ww = (r.width() - 24.0) / 2.0;
     if !sm && op.mode.value() != OscMode::Multisample {
         warp_combo(ui, setter, op, &op.warp_mode, &op.fm_src, &format!("warpm{o}"), Rect::from_min_size(Pos2::new(r.left() + 8.0, wy), Vec2::new(ww, 20.0)), o);
         warp_combo(ui, setter, op, &op.warp2_mode, &op.fm_src2, &format!("warpm2{o}"), Rect::from_min_size(Pos2::new(r.left() + 16.0 + ww, wy), Vec2::new(ww, 20.0)), o);
     }
-    osc_knobs(ui, setter, p, r, o, sm);
+    osc_knobs(ui, setter, p, st, r, o, sm);
     ui.set_opacity(1.0);
 }
 
@@ -2034,38 +2052,43 @@ fn warp_combo(ui: &mut Ui, setter: &ParamSetter, _op: &OscParams, wp: &EnumParam
     let is_x = |m: WarpMode| matches!(m, WarpMode::Fm | WarpMode::Am | WarpMode::Rm);
     let kind = |m: WarpMode| match m { WarpMode::Fm => "FM", WarpMode::Am => "AM", _ => "RM" };
     let shown = if is_x(cur) { format!("{} ({})", kind(cur), src_names[eff]) } else { names[cur.to_index()].to_string() };
-    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect), |ui| {
-        ui.spacing_mut().interact_size.y = rect.height();
-        egui::ComboBox::from_id_salt(id).height(380.0).width(rect.width()).truncate().selected_text(egui::RichText::new(shown).font(mono(12.0))).show_ui(ui, |ui| {
-            for (i, n) in names.iter().enumerate() {
-                let m = WarpMode::from_index(i);
-                if is_x(m) {
-                    // flat list: one entry per source ("FM (B)", "FM (C)", "FM (Sub)" ...), no sub-menus to miss
-                    for (s, sn) in src_names.iter().enumerate() {
-                        if s == o {
-                            continue; // an oscillator can not modulate itself
-                        }
-                        let on = cur == m && eff == s;
-                        if ui.selectable_label(on, egui::RichText::new(format!("{} ({})", kind(m), sn)).font(mono(12.0))).clicked() {
-                            set_e(setter, srcp, <FmSrc as Enum>::from_index(s + 1));
-                            set_e(setter, wp, m);
-                        }
-                    }
-                } else if ui.selectable_label(i == cur.to_index(), egui::RichText::new(*n).font(mono(12.0))).clicked() {
-                    set_e(setter, wp, m);
-                }
-            }
-        });
-    });
+    use crate::menus::{Group, Item};
+    // ids: warp mode index, and source + 1 in the hundreds for FM / AM / RM
+    let item = |m: WarpMode, label: &str| Item { label: label.to_string(), id: m.to_index(), on: cur == m };
+    let plain = |name: &str, list: &[WarpMode]| Group { name: name.to_string(), items: list.iter().map(|m| item(*m, names[m.to_index()])).collect() };
+    use WarpMode as W;
+    let mut menu = vec![
+        plain("", &[W::Off, W::Sync]),
+        plain("Bend", &[W::BendPlus, W::BendMinus, W::BendBoth, W::SineBend, W::Asym]),
+        plain("Shape", &[W::Pwm, W::Mirror, W::Flip, W::Pinch, W::Twist, W::Quantize]),
+        plain("Distortion", &[W::Fold, W::Clip, W::Ripple]),
+        plain("Self", &[W::SelfFm, W::SelfAm, W::SelfRm]),
+    ];
+    for m in [W::Fm, W::Am, W::Rm] {
+        let items = src_names
+            .iter()
+            .enumerate()
+            .filter(|(s, _)| *s != o) // an oscillator can not modulate itself
+            .map(|(s, sn)| Item { label: format!("{} from {sn}", kind(m)), id: (s + 1) * 100 + m.to_index(), on: cur == m && eff == s })
+            .collect();
+        menu.push(Group { name: kind(m).to_string(), items });
+    }
+    if let Some(i) = crate::menus::cat_menu(ui, id, rect, &shown, 11.5, &menu, None) {
+        if i >= 100 {
+            set_e(setter, srcp, <FmSrc as Enum>::from_index(i / 100));
+        }
+        set_e(setter, wp, WarpMode::from_index(i % 100));
+    }
 }
 
-fn osc_knobs(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, r: Rect, o: usize, sm: bool) {
+fn osc_knobs(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, r: Rect, o: usize, sm: bool) {
     let op = osc(p, o);
     let (pos_d, wrp_d, lvl_d, pan_d, bl_d) = match o { 0 => (ModDst::APos, ModDst::AWarp, ModDst::ALevel, ModDst::APan, ModDst::ABlend), 1 => (ModDst::BPos, ModDst::BWarp, ModDst::BLevel, ModDst::BPan, ModDst::BBlend), _ => (ModDst::CPos, ModDst::CWarp, ModDst::CLevel, ModDst::CPan, ModDst::CBlend) };
     let w2 = ((r.width() - 16.0) / 7.0).floor();
     let x0 = r.left() + 8.0;
-    let y1 = r.top() + 208.0;
-    let y2 = r.top() + 272.0;
+    let y1 = r.top() + 220.0;
+    let y2 = r.top() + 274.0;
+    let w4 = ((r.width() - 16.0) / 4.0).floor();
     // ---- row 1: unison
     let w1 = ((r.width() - 16.0) / 5.0).floor();
     if sm && op.mode.value() == OscMode::Granular {
@@ -2085,16 +2108,17 @@ fn osc_knobs(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, r: Rect, o: usi
         gd(6);
         knob_s(ui, setter, &op.g_width, "WIDTH", cell(x0 + w2 * 6.0, y1, w2), "Stereo spread: every grain lands somewhere else between left and right", false);
     } else if op.mode.value() == OscMode::Spectral {
-        ui.painter().text(Pos2::new(r.center().x, y1 + 26.0), Align2::CENTER_CENTER, "spectral: 1 voice, 64 partials", mono(9.5), DIM());
+        ui.painter().text(Pos2::new(r.left() + 8.0 + w4 * 1.5, y1 + 26.0), Align2::CENTER_CENTER, "spectral: 1 voice, 64 partials", mono(9.5), DIM());
     } else {
-        knob_s(ui, setter, &op.uni, "UNISON", cell(x0, y1, w1), "Number of unison voices", false);
+        unison_box(ui, setter, op, st, Rect::from_min_size(Pos2::new(x0 + 2.0, y1 + 8.0), Vec2::new(w4 - 6.0, 40.0)), o);
         mdst(ModDst::Detune);
-        knob_s(ui, setter, &op.detune, "DETUNE", cell(x0 + w1, y1, w1), "Unison detune", false);
+        knob_s(ui, setter, &op.detune, "DETUNE", cell(x0 + w4, y1, w4), "Unison detune", false);
         mdst(bl_d);
-        knob_s(ui, setter, &op.blend, "BLEND", cell(x0 + w1 * 2.0, y1, w1), "Level of the outer unison voices", false);
-        knob_s(ui, setter, &op.spread, "WIDTH", cell(x0 + w1 * 3.0, y1, w1), "Stereo width of the unison voices", false);
-        enum_combo_styled(ui, setter, &op.uni_mode, &format!("unimode{o}"), Rect::from_min_size(Pos2::new(x0 + w1 * 4.0 + 2.0, y1 + 16.0), Vec2::new(w1 - 4.0, 18.0)), 9.0, true);
-        ui.painter().text(Pos2::new(x0 + w1 * 4.5, y1 + 52.0), Align2::CENTER_CENTER, "STACK", mono(9.0), DIM());
+        knob_s(ui, setter, &op.blend, "BLEND", cell(x0 + w4 * 2.0, y1, w4), "Level of the outer unison voices", false);
+    }
+    if !(sm && op.mode.value() == OscMode::Granular) {
+        mdst(pan_d);
+        knob_s(ui, setter, &op.pan, "PAN", cell(x0 + w4 * 3.0, y1, w4), "Stereo balance", true);
     }
     // ---- row 2: position / engine knobs, phase, pan, level
     mdst(pos_d);
@@ -2130,18 +2154,105 @@ fn osc_knobs(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, r: Rect, o: usi
         knob_s(ui, setter, &op.sp_shift, "SHIFT", cell(x0 + w2 * 2.0, y2, w2), "Stretch the partials apart", false);
         knob_s(ui, setter, &op.sp_eo, "EVEN/ODD", cell(x0 + w2 * 3.0, y2, w2), "Even / odd partial balance", true);
     } else {
-        knob_s(ui, setter, &op.pos, "WT POS", cell(x0, y2, w2), "Wavetable position (also drag on the display)", false);
+        knob_s(ui, setter, &op.pos, "WT POS", cell(x0, y2, w4), "Wavetable position (also drag on the display)", false);
         mdst(wrp_d);
-        knob_s(ui, setter, &op.warp, "WARP", cell(x0 + w2, y2, w2), "Warp 1 amount", false);
+        knob_s(ui, setter, &op.warp, "WARP 1", cell(x0 + w4, y2, w4), "Warp 1 amount", false);
         mdst([ModDst::AWarp2, ModDst::BWarp2, ModDst::CWarp2][o]);
-        knob_s(ui, setter, &op.warp2, "WARP 2", cell(x0 + w2 * 2.0, y2, w2), "Warp 2 amount", false);
-        knob_s(ui, setter, &op.phase, "PHASE", cell(x0 + w2 * 3.0, y2, w2), "Start phase", false);
-        knob_s(ui, setter, &op.rand, "RAND", cell(x0 + w2 * 4.0, y2, w2), "Random start phase", false);
+        knob_s(ui, setter, &op.warp2, "WARP 2", cell(x0 + w4 * 2.0, y2, w4), "Warp 2 amount", false);
+        mdst(lvl_d);
+        knob_s(ui, setter, &op.level, "LEVEL", cell(x0 + w4 * 3.0, y2, w4), "Oscillator level", false);
+        return;
     }
-    mdst(pan_d);
-    knob_s(ui, setter, &op.pan, "PAN", cell(x0 + w2 * 5.0, y2, w2), "Stereo balance", true);
+    // sample and granular: their own seven-knob row (PAN sits there for grains)
+    if op.mode.value() == OscMode::Granular {
+        mdst(pan_d);
+        knob_s(ui, setter, &op.pan, "PAN", cell(x0 + w2 * 5.0, y2, w2), "Stereo balance", true);
+    }
     mdst(lvl_d);
     knob_s(ui, setter, &op.level, "LEVEL", cell(x0 + w2 * 6.0, y2, w2), "Oscillator level", false);
+}
+
+/// The wavetable drop-down: by category, with a picture of the table under the pointer.
+/// Returns an index into the table list, or `usize::MAX` for "open the browser".
+fn table_menu(ui: &mut Ui, st: &Gui, o: usize, rect: Rect, current: &str) -> Option<usize> {
+    use crate::menus::{Group, Item};
+    let mut menu = vec![Group { name: String::new(), items: vec![Item { label: "Browse all...".into(), id: usize::MAX, on: false }] }];
+    for (i, (b, _)) in st.tables.iter().enumerate() {
+        let it = Item { label: b.name.clone(), id: i, on: b.name == current };
+        let cat = if b.user { format!("User: {}", b.cat) } else { b.cat.clone() };
+        match menu.iter_mut().find(|g| g.name == cat) {
+            Some(g) => g.items.push(it),
+            None => menu.push(Group { name: cat, items: vec![it] }),
+        }
+    }
+    let preview = |i: usize| -> Option<Vec<Vec<f32>>> {
+        match st.tables.get(i).map(|t| &t.1)? {
+            TblSrc::Lib(n) => crate::wavelib::preview(n, 6, 160),
+            TblSrc::Builtin(k) => {
+                let t = &wavetable::tables().t[*k];
+                Some((0..6).map(|f| {
+                    let mut v = vec![0.0; 160];
+                    t.display_frame(f as f32 / 5.0, &mut v);
+                    v
+                }).collect())
+            }
+            // user files are not read just for a picture
+            TblSrc::File(_) => None,
+        }
+    };
+    crate::menus::cat_menu(ui, &format!("table{o}"), rect, current, 10.5, &menu, Some(&preview))
+}
+
+/// UNISON: the voice count (drag or scroll) and the gear with everything else about the unison.
+fn unison_box(ui: &mut Ui, setter: &ParamSetter, op: &OscParams, st: &mut Gui, r: Rect, o: usize) {
+    let gear = Rect::from_min_size(Pos2::new(r.left(), r.top() + 11.0), Vec2::new(24.0, r.height() - 11.0));
+    val_box(ui, setter, &op.uni, Rect::from_min_max(Pos2::new(gear.right() + 2.0, r.top()), r.max), "UNISON", "Number of unison voices (drag)");
+    let open = st.uni_pop == Some(o);
+    let resp = ui.interact(gear, egui::Id::new(("unigear", o)), Sense::click()).on_hover_text("Unison settings: mode, width, phase");
+    {
+        let pa = ui.painter();
+        pa.rect_filled(gear, rad(3), if open || resp.hovered() { PANEL2() } else { shade(0.003) });
+        pa.rect_stroke(gear, rad(3), Stroke::new(1.0_f32, if open { ACCENT() } else { LINE() }), StrokeKind::Inside);
+        let c = gear.center();
+        let col = if open { ACCENT() } else { WHITE() };
+        pa.circle_stroke(c, 4.5, Stroke::new(2.0_f32, col));
+        for k in 0..8 {
+            let a = k as f32 * std::f32::consts::FRAC_PI_4;
+            let d = Vec2::new(a.cos(), a.sin());
+            pa.line_segment([c + d * 5.0, c + d * 8.0], Stroke::new(2.0_f32, col));
+        }
+    }
+    if resp.clicked() {
+        st.uni_pop = if open { None } else { Some(o) };
+    }
+    if !open {
+        return;
+    }
+    let names = UniMode::variants();
+    let pr = Rect::from_min_size(Pos2::new(r.left() - 2.0, r.bottom() + 4.0), Vec2::new(236.0, 34.0 + 22.0 * names.len().div_ceil(3) as f32 + 70.0));
+    let pr = if pr.bottom() > ui.ctx().screen_rect().bottom() - 4.0 { pr.translate(Vec2::new(0.0, -(pr.height() + r.height() + 8.0))) } else { pr };
+    egui::Area::new(egui::Id::new(("unipop", o))).order(egui::Order::Foreground).fixed_pos(pr.min).show(ui.ctx(), |ui| {
+        ui.allocate_exact_size(pr.size(), Sense::click());
+        ui.painter().rect_filled(pr, rad(6), PANEL2());
+        ui.painter().rect_stroke(pr, rad(6), Stroke::new(1.0_f32, MID()), StrokeKind::Inside);
+        ui.painter().text(Pos2::new(pr.left() + 10.0, pr.top() + 14.0), Align2::LEFT_CENTER, format!("UNISON  OSC {}", OSC_NAMES[o]), mono(10.5), WHITE());
+        let bw = (pr.width() - 20.0 - 8.0) / 3.0;
+        for (i, n) in names.iter().enumerate() {
+            let br = Rect::from_min_size(Pos2::new(pr.left() + 10.0 + (bw + 4.0) * (i % 3) as f32, pr.top() + 28.0 + 22.0 * (i / 3) as f32), Vec2::new(bw, 19.0));
+            if pill_tip(ui, br, n, op.uni_mode.value().to_index() == i, "How the voices are spread") {
+                set_e(setter, &op.uni_mode, <UniMode as Enum>::from_index(i));
+            }
+        }
+        let y = pr.bottom() - 68.0;
+        let kw = (pr.width() - 12.0) / 3.0;
+        knob_s(ui, setter, &op.spread, "WIDTH", cell(pr.left() + 6.0, y, kw), "Stereo width of the unison voices", false);
+        knob_s(ui, setter, &op.phase, "PHASE", cell(pr.left() + 6.0 + kw, y, kw), "Start phase", false);
+        knob_s(ui, setter, &op.rand, "RAND", cell(pr.left() + 6.0 + kw * 2.0, y, kw), "Random start phase", false);
+    });
+    let (press, at, esc) = ui.input(|i| (i.pointer.any_pressed(), i.pointer.interact_pos(), i.key_pressed(egui::Key::Escape)));
+    if esc || (press && at.is_some_and(|q| !pr.contains(q) && !gear.contains(q))) {
+        st.uni_pop = None;
+    }
 }
 
 /// Multisample mode: key map of the loaded instrument, LOAD SFZ button, loop mode.
@@ -3243,12 +3354,18 @@ fn voicing_module(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut G
     module_bg(ui, r);
     let pa = ui.painter().clone();
     pa.text(Pos2::new(r.left() + 12.0, r.top() + 15.0), Align2::LEFT_CENTER, "VOICING", mono(12.0), WHITE());
-    let modes = [(VoiceMode::Poly, "POLY", "Every note its own voice"), (VoiceMode::Mono, "MONO", "One voice; a new note restarts the envelopes"), (VoiceMode::Legato, "LEGATO", "One voice; tied notes only change the pitch")];
-    let bw = (r.width() - 24.0) / 3.0;
-    for (k, (m, n, tip)) in modes.iter().enumerate() {
-        if pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 8.0 + k as f32 * (bw + 4.0), r.top() + 38.0), Vec2::new(bw, 22.0)), n, p.vmode.value() == *m, tip) {
-            set_e(setter, &p.vmode, *m);
-        }
+    let mono_on = p.vmode.value() != VoiceMode::Poly;
+    let legato_on = p.vmode.value() == VoiceMode::Legato || (!mono_on && p.poly_legato.value());
+    let bw = (r.width() - 24.0) / 2.0;
+    let set = |mono: bool, legato: bool| {
+        set_e(setter, &p.vmode, match (mono, legato) { (false, _) => VoiceMode::Poly, (true, false) => VoiceMode::Mono, (true, true) => VoiceMode::Legato });
+        set_b(setter, &p.poly_legato, legato && !mono);
+    };
+    if pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 38.0), Vec2::new(bw, 22.0)), "MONO", mono_on, "One voice. Off = every note has its own voice") {
+        set(!mono_on, legato_on);
+    }
+    if pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 16.0 + bw, r.top() + 38.0), Vec2::new(bw, 22.0)), "LEGATO", legato_on, "Tied notes do not restart the envelopes. Works with MONO and without it") {
+        set(mono_on, !legato_on);
     }
     let kw = (r.width() - 16.0) / 4.0;
     let ky = r.top() + 66.0;
@@ -3793,7 +3910,7 @@ fn lfo_cards(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared
         ui.painter().rect_filled(card, rad(6), shade(0.018));
         ui.painter().rect_stroke(card, rad(6), Stroke::new(1.0_f32, shade(0.085)), StrokeKind::Inside);
         source_chip(ui, setter, p, st, Rect::from_min_size(Pos2::new(x, c.top() - 1.0), Vec2::new(48.0, 24.0)), &format!("LFO {}", i + 1), lfo_src(i), "Drag this onto any knob", lnow);
-        enum_combo(ui, setter, &l.shape, &format!("lfoshape{i}"), Rect::from_min_size(Pos2::new(x + 52.0, c.top() - 1.0), Vec2::new(w - 52.0, 24.0)));
+        crate::menus::enum_menu(ui, setter, &l.shape, &format!("lfoshape{i}"), Rect::from_min_size(Pos2::new(x + 52.0, c.top() - 1.0), Vec2::new(w - 52.0, 24.0)), 12.0, crate::menus::lfo_cat);
         let d = Rect::from_min_size(Pos2::new(x, c.top() + 28.0), Vec2::new(w, 92.0));
         let shape = l.shape.value();
         let curve = shared.lfo[i].get();
@@ -3927,8 +4044,11 @@ fn lfo_cards(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared
         knob_s(ui, setter, &l.phase, "PHASE", cell(x + kw, ky2, kw), "Start phase of the LFO", false);
         let pw = kw - 2.0;
         let px = x + kw * 2.0 + 1.0;
-        if pill_tip(ui, Rect::from_min_size(Pos2::new(px, ky2 + 4.0), Vec2::new(pw, 18.0)), "SYNC", l.sync.value(), "Lock the rate to the host tempo") {
+        if pill_tip(ui, Rect::from_min_size(Pos2::new(px, ky2 + 4.0), Vec2::new(pw * 0.5 - 1.0, 18.0)), "SYNC", l.sync.value(), "Lock the rate to the host tempo") {
             set_b(setter, &l.sync, !l.sync.value());
+        }
+        if pill_tip(ui, Rect::from_min_size(Pos2::new(px + pw * 0.5 + 1.0, ky2 + 4.0), Vec2::new(pw * 0.5 - 1.0, 18.0)), "HOST", l.host.value(), "Anchor: the LFO follows the song position, so the song sounds the same from any place (overrides TRIG while playing)") {
+            set_b(setter, &l.host, !l.host.value());
         }
         if pill_tip(ui, Rect::from_min_size(Pos2::new(px, ky2 + 24.0), Vec2::new(pw, 18.0)), "TRIG", l.trig.value(), "Restart the LFO on every note (off = free running, shared by all notes)") {
             set_b(setter, &l.trig, !l.trig.value());
@@ -3967,16 +4087,16 @@ fn matrix_tab(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, 
         if pill_tip(ui, Rect::from_min_size(Pos2::new(c.left(), y + 1.0), Vec2::new(24.0, 21.0)), &format!("{}", i + 1), s.on.value(), "Slot on / bypassed (click to toggle). Bypassed slots keep their settings but make no sound change.") {
             set_b(setter, &s.on, !s.on.value());
         }
-        enum_combo(ui, setter, &s.src, &format!("msrc{i}"), Rect::from_min_size(Pos2::new(c.left() + 26.0, y), Vec2::new(116.0, 23.0)));
+        crate::menus::enum_menu(ui, setter, &s.src, &format!("msrc{i}"), Rect::from_min_size(Pos2::new(c.left() + 26.0, y), Vec2::new(116.0, 23.0)), 12.0, crate::menus::src_cat);
         ui.painter().text(Pos2::new(c.left() + 154.0, y + 12.0), Align2::CENTER_CENTER, "->", mono(11.0), if active { WHITE() } else { DIM() });
-        enum_combo(ui, setter, &s.dst, &format!("mdst{i}"), Rect::from_min_size(Pos2::new(c.left() + 168.0, y), Vec2::new(150.0, 23.0)));
+        crate::menus::enum_menu(ui, setter, &s.dst, &format!("mdst{i}"), Rect::from_min_size(Pos2::new(c.left() + 168.0, y), Vec2::new(150.0, 23.0)), 12.0, crate::menus::dst_cat);
         h_slider(ui, setter, &s.amount, Rect::from_min_size(Pos2::new(c.left() + 328.0, y + 5.0), Vec2::new(70.0, 14.0)), &format!("mamt{i}"), true, "Modulation amount (double-click to reset)");
         ui.painter().text(Pos2::new(c.left() + 404.0, y + 12.0), Align2::LEFT_CENTER, format!("{:+.0}%", s.amount.value() * 100.0), mono(9.5), if active { WHITE() } else { DIM() });
         h_slider(ui, setter, &s.curve, Rect::from_min_size(Pos2::new(c.left() + 448.0, y + 5.0), Vec2::new(60.0, 14.0)), &format!("mcur{i}"), true, "Response curve: left = fast start, right = slow start (double-click to reset)");
         if pill_tip(ui, Rect::from_min_size(Pos2::new(c.left() + 518.0, y + 1.0), Vec2::new(30.0, 21.0)), "UNI", s.uni.value(), "Unipolar: the source only pushes one way (LFO 0..1 instead of -1..1)") {
             set_b(setter, &s.uni, !s.uni.value());
         }
-        enum_combo(ui, setter, &s.aux, &format!("maux{i}"), Rect::from_min_size(Pos2::new(c.left() + 554.0, y), Vec2::new(78.0, 23.0)));
+        crate::menus::enum_menu(ui, setter, &s.aux, &format!("maux{i}"), Rect::from_min_size(Pos2::new(c.left() + 554.0, y), Vec2::new(78.0, 23.0)), 12.0, crate::menus::src_cat);
         if i > 0 && pill_tip(ui, Rect::from_min_size(Pos2::new(c.right() - 56.0, y + 1.0), Vec2::new(16.0, 21.0)), "^", false, "Move this slot up") {
             swap_slots(setter, p, i, i - 1);
         }
@@ -4271,16 +4391,14 @@ fn strip(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, r: Re
     // ARP / CLIP: open the sequencer view, lit while running
     let ax = x0 + (cw + 4.0) * 6.0 + 10.0;
     pa.vline(ax - 6.0, r.top() + 8.0..=r.bottom() - 8.0, Stroke::new(1.0_f32, LINE()));
-    for (k, (n, on, tip)) in [("ARP", p.arp_on.value(), "Arpeggiator (opens the ARP / CLIP view)"), ("CLIP", p.clip_on.value(), "Clip sequencer (opens the ARP / CLIP view)")].iter().enumerate() {
-        let br = Rect::from_min_size(Pos2::new(ax, r.top() + 10.0 + 30.0 * k as f32), Vec2::new(70.0, 24.0));
-        if pill_tip(ui, br, n, st.tab == 4 || *on, tip) {
+    for (k, (n, prm, tip)) in [("ARP", &p.arp_on, "Arpeggiator"), ("CLIP", &p.clip_on, "Clip sequencer")].iter().enumerate() {
+        let y = r.top() + 10.0 + 30.0 * k as f32;
+        power_btn(ui, setter, prm, Pos2::new(ax + 10.0, y + 12.0), &format!("{tip} on / off"));
+        if pill_tip(ui, Rect::from_min_size(Pos2::new(ax + 24.0, y), Vec2::new(56.0, 24.0)), n, st.tab == 4, &format!("Open / close the {} editor", tip.to_lowercase())) {
             st.tab = if st.tab == 4 { 0 } else { 4 };
         }
-        if *on {
-            pa.circle_filled(Pos2::new(br.right() - 8.0, br.center().y), 3.0, ACCENT());
-        }
     }
-    pa.text(Pos2::new(ax + 84.0, r.center().y), Align2::LEFT_CENTER, "drag ENV / LFO tabs, MACRO and these chips onto any knob", mono(9.5), DIM());
+    pa.text(Pos2::new(ax + 94.0, r.center().y), Align2::LEFT_CENTER, "drag ENV / LFO tabs, MACRO and these chips onto any knob", mono(9.5), DIM());
 }
 
 /// The main menu: a small panel under the menu button.
@@ -5450,36 +5568,14 @@ fn filter_combo(ui: &mut Ui, setter: &ParamSetter, p: &EnumParam<FilterType>, id
         ("COMB / EQ", &[F::CombPlus, F::CombMinus, F::CombDist, F::Peak, F::LowShelf, F::HighShelf, F::Custom]),
     ];
     let names = F::variants();
-    let cur = p.value();
-    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect), |ui| {
-        ui.spacing_mut().interact_size.y = rect.height();
-        egui::ComboBox::from_id_salt(id)
-            .height(640.0)
-            .width(rect.width())
-            .truncate()
-            .selected_text(egui::RichText::new(names[cur.to_index()]).font(mono(fs)))
-            .show_ui(ui, |ui| {
-                // two columns, so the whole list is visible without scrolling
-                ui.horizontal_top(|ui| {
-                    for col in [&groups[..3], &groups[3..]] {
-                        ui.vertical(|ui| {
-                            ui.set_min_width(118.0);
-                            for (gi, (g, items)) in col.iter().enumerate() {
-                                if gi > 0 {
-                                    ui.add_space(3.0);
-                                }
-                                ui.label(egui::RichText::new(*g).font(mono(9.0)).color(DIM()));
-                                for t in items.iter() {
-                                    if ui.selectable_label(*t == cur, egui::RichText::new(names[t.to_index()]).font(mono(12.0))).clicked() {
-                                        set_e(setter, p, *t);
-                                    }
-                                }
-                            }
-                        });
-                    }
-                });
-            });
-    });
+    let cur = p.value().to_index();
+    let menu: Vec<crate::menus::Group> = groups
+        .iter()
+        .map(|(g, items)| crate::menus::Group { name: g.to_string(), items: items.iter().map(|t| crate::menus::Item { label: names[t.to_index()].to_string(), id: t.to_index(), on: t.to_index() == cur }).collect() })
+        .collect();
+    if let Some(i) = crate::menus::cat_menu(ui, id, rect, names[cur], fs, &menu, None) {
+        set_e(setter, p, F::from_index(i));
+    }
 }
 
 #[cfg(test)]

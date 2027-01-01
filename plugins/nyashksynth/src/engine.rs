@@ -130,6 +130,7 @@ pub struct LfoP {
     pub delay_s: f32,
     pub oneshot: bool,
     pub phase0: f32,
+    pub host: bool,
 }
 
 /// Settings of one filter.
@@ -221,6 +222,7 @@ pub struct Patch {
     pub clip: ClipP,
     pub macros: [f32; NMAC],
     pub vmode: VoiceMode,
+    pub poly_legato: bool,
     pub glide_ms: f32,
     pub bend: f32,
     pub poly: usize,
@@ -299,7 +301,7 @@ fn env_read(e: &EnvParams, fs: f32) -> EnvP {
 
 fn lfo_read(l: &LfoParams) -> LfoP {
     let rise = l.rise.value();
-    LfoP { shape: l.shape.value(), rate: l.rate.value(), sync: l.sync.value(), div: l.div.value(), trig: l.trig.value(), rise_s: if rise <= 0.6 { 0.0 } else { rise * 0.001 }, smooth: l.smooth.value(), delay_s: { let d = l.delay.value(); if d <= 0.6 { 0.0 } else { d * 0.001 } }, oneshot: l.oneshot.value(), phase0: l.phase.value() }
+    LfoP { shape: l.shape.value(), rate: l.rate.value(), sync: l.sync.value(), div: l.div.value(), trig: l.trig.value(), rise_s: if rise <= 0.6 { 0.0 } else { rise * 0.001 }, smooth: l.smooth.value(), delay_s: { let d = l.delay.value(); if d <= 0.6 { 0.0 } else { d * 0.001 } }, oneshot: l.oneshot.value(), phase0: l.phase.value(), host: l.host.value() }
 }
 
 impl Patch {
@@ -400,6 +402,7 @@ impl Patch {
             },
             macros: p.macros().map(|m| m.value()),
             vmode: p.vmode.value(),
+            poly_legato: p.poly_legato.value(),
             glide_ms: p.glide.value(),
             bend: p.bend.value() as f32,
             poly: p.poly.value().clamp(1, VOICES as i32) as usize,
@@ -1599,7 +1602,7 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
     // ---- modulation sources
     let mut lfo = [0.0f32; NLFO];
     for i in 0..NLFO {
-        let raw = if p.lfo[i].trig {
+        let raw = if p.lfo[i].trig && !p.lfo[i].host {
             let lp = &p.lfo[i];
             let rate = if lp.sync { c.bpm.max(20.0) / 60.0 / lp.div.beats() } else { lp.rate };
             if v.t < lp.delay_s {
@@ -2401,6 +2404,8 @@ pub struct Engine {
     pub bpm: f32,
     /// host transport position in beats at the current event (if the host tells)
     pub host_beat: Option<f64>,
+    /// song position in beats at the start of the segment being rendered, only while the transport runs
+    pub song_beat: Option<f64>,
     /// 1-based step the clip sequencer is on (0 = idle), for the play-head
     pub clip_pos: usize,
     clip_lane_t: f32,
@@ -2444,6 +2449,7 @@ impl Engine {
             last_vel: 0.8,
             bpm: 120.0,
             host_beat: None,
+            song_beat: None,
             clip_pos: 0,
             clip_lane_t: 0.0,
             midi_out: false,
@@ -2837,7 +2843,21 @@ impl Engine {
             .position(|v| !v.active)
             .or_else(|| vs.iter().enumerate().filter(|(_, v)| !v.key_down).min_by_key(|(_, v)| v.order).map(|(i, _)| i))
             .unwrap_or_else(|| vs.iter().enumerate().min_by_key(|(_, v)| v.order).map(|(i, _)| i).unwrap_or(0));
+        let tied = if self.patch.poly_legato {
+            self.voices[..max].iter().filter(|v| v.active && v.key_down).max_by_key(|v| v.order).map(|v| v.env)
+        } else {
+            None
+        };
         self.trigger(idx, note, vel);
+        if let Some(env) = tied {
+            self.voices[idx].env = env;
+            for i in 0..NENV {
+                if self.patch.env[i].relegato {
+                    let ep = self.patch.env[i];
+                    self.voices[idx].env[i].start(&ep);
+                }
+            }
+        }
     }
 
     fn voice_note_off(&mut self, note: u8) {
@@ -3241,6 +3261,9 @@ impl Engine {
 
     fn process_inner(&mut self, l: &mut [f32], r: &mut [f32]) {
         let n = l.len();
+        // where this piece starts in the song; the next piece starts where it ends
+        let song = self.song_beat;
+        self.song_beat = song.map(|b| b + n as f64 * self.bpm.max(20.0) as f64 / 60.0 / self.fs as f64);
         let mut i = 0;
         let fs = self.fs;
         let _ = self.comb_len;
@@ -3251,6 +3274,11 @@ impl Engine {
                 let lp = &self.patch.lfo[k];
                 let rate = if lp.sync { self.bpm.max(20.0) / 60.0 / lp.div.beats() } else { lp.rate } as f64;
                 self.glfo_ph[k] += rate * m as f64 / fs as f64;
+                // HOST: while the transport runs the phase is read from the song position
+                if let (true, Some(beat)) = (lp.host, song) {
+                    let beat = beat + i as f64 * self.bpm.max(20.0) as f64 / 60.0 / fs as f64;
+                    self.glfo_ph[k] = if lp.sync { beat / lp.div.beats() as f64 } else { beat * 60.0 / self.bpm.max(20.0) as f64 * rate };
+                }
                 if self.glfo_ph[k] > 1.0e6 {
                     self.glfo_ph[k] -= 1.0e6;
                 }

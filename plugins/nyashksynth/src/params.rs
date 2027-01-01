@@ -1725,6 +1725,9 @@ pub struct LfoParams {
     pub oneshot: BoolParam,
     #[id = "lp"]
     pub phase: FloatParam,
+    /// the phase follows the host's song position
+    #[id = "hs"]
+    pub host: BoolParam,
 }
 
 impl LfoParams {
@@ -1743,6 +1746,7 @@ impl LfoParams {
             delay: time_param("Delay", 0.5, 8000.0),
             oneshot: BoolParam::new("One Shot", false),
             phase: unit_param("Start Phase", 0.0),
+            host: BoolParam::new("Host Anchor", false),
         }
     }
 }
@@ -1881,6 +1885,9 @@ pub struct SynthParams {
 
     #[id = "vm"]
     pub vmode: EnumParam<VoiceMode>,
+    /// LEGATO without MONO: a note played while another is held carries its envelopes on
+    #[id = "plg"]
+    pub poly_legato: BoolParam,
     #[id = "gl"]
     pub glide: FloatParam,
     #[id = "pb"]
@@ -2039,6 +2046,7 @@ impl Default for SynthParams {
             macro7: unit_param("Macro 7", 0.0),
             macro8: unit_param("Macro 8", 0.0),
             vmode: EnumParam::new("Voice Mode", VoiceMode::Poly),
+            poly_legato: BoolParam::new("Poly Legato", false),
             glide: FloatParam::new("Glide", 0.5, FloatRange::Skewed { min: 0.5, max: 2000.0, factor: FloatRange::skew_factor(-2.5) })
                 .with_unit(" ms")
                 .with_value_to_string(formatters::v2s_f32_rounded(0)),
