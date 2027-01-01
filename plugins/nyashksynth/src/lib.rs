@@ -175,7 +175,7 @@ pub struct NyashkSynth {
     fx_mod_s: [f32; 12],
     fx_mod_s2: [f32; 12],
     /// effect chains of both buses, and their modulated copies (memory kept between blocks)
-    fxp: [ChainPatch; 2],
+    fxp: [ChainPatch; 3],
     fxc: [ChainPatch; 2],
     /// smoothed master gain
     master_s: f32,
@@ -207,7 +207,7 @@ impl Default for NyashkSynth {
     fn default() -> Self {
         let params = Arc::new(SynthParams::default());
         let patch = Patch::read(&params, 44100.0);
-        Self { engine: Engine::new(44100.0, patch), fx: FxRack::new(44100.0), params, meters: Arc::new(Meters::new()), shared: Arc::new(shared::Shared::new()), fs: 44100.0, peak_hold: 0.0, fx_mod_s: [0.0; 12], fx_mod_s2: [0.0; 12], gui_prev: [false; 128], tmap: std::array::from_fn(|i| i as u8), gmap: std::array::from_fn(|i| i as u8), mheld: [false; 128], nref: [0; 128], cc_count: 1, gui_bend_prev: f32::NAN.to_bits(), gui_mod_prev: f32::NAN.to_bits(), beat_last: 0, beat_age: 0, dec_n: 0, dec_acc: 0.0, spec_pos: 0, cur_ir: None, beat_clock: 0.0, bm: [0.0; 2], fxp: [ChainPatch::empty(), ChainPatch::empty()], fxc: [ChainPatch::empty(), ChainPatch::empty()], master_s: 1.0, master_k: 0.004, limiter: limiter::Limiter::new(48000.0), out_hold: [0.0; 2], gr_hold: 0.0 }
+        Self { engine: Engine::new(44100.0, patch), fx: FxRack::new(44100.0), params, meters: Arc::new(Meters::new()), shared: Arc::new(shared::Shared::new()), fs: 44100.0, peak_hold: 0.0, fx_mod_s: [0.0; 12], fx_mod_s2: [0.0; 12], gui_prev: [false; 128], tmap: std::array::from_fn(|i| i as u8), gmap: std::array::from_fn(|i| i as u8), mheld: [false; 128], nref: [0; 128], cc_count: 1, gui_bend_prev: f32::NAN.to_bits(), gui_mod_prev: f32::NAN.to_bits(), beat_last: 0, beat_age: 0, dec_n: 0, dec_acc: 0.0, spec_pos: 0, cur_ir: None, beat_clock: 0.0, bm: [0.0; 2], fxp: [ChainPatch::empty(), ChainPatch::empty(), ChainPatch::empty()], fxc: [ChainPatch::empty(), ChainPatch::empty()], master_s: 1.0, master_k: 0.004, limiter: limiter::Limiter::new(48000.0), out_hold: [0.0; 2], gr_hold: 0.0 }
     }
 }
 
@@ -335,7 +335,7 @@ pub fn chain_from_params(p: &SynthParams, bus: usize, bpm: f32) -> ChainPatch {
 pub fn chain_into(p: &SynthParams, bus: usize, bpm: f32, c: &mut ChainPatch) {
     c.s.clear();
     c.n = 0;
-    if p.rackver.value() == 0 {
+    if p.rackver.value() == 0 && bus < 2 {
         c.fill_legacy(&fx_patch_from_bank(p.bank(bus), bpm));
         return;
     }
@@ -499,6 +499,7 @@ impl Plugin for NyashkSynth {
         }
         chain_into(&self.params, 0, bpm, &mut self.fxp[0]);
         chain_into(&self.params, 1, bpm, &mut self.fxp[1]);
+        chain_into(&self.params, 2, bpm, &mut self.fxp[2]);
         let (route, split, split2, lvl2) = (self.params.fx_route.value(), self.params.fx_split.value(), self.params.fx_split2.value(), self.params.fx2_level.value());
         let master = util::db_to_gain(self.params.master.value());
 
@@ -686,6 +687,10 @@ impl Plugin for NyashkSynth {
                 self.fx.process(&self.fxc[0], &self.fxc[1], route, split, split2, lvl2, &mut l_all[s..e], &mut r_all[s..e]);
                 s = e;
             }
+        }
+
+        if self.fxp[2].any_on() {
+            self.fx.main.process(&self.fxp[2], l_all, r_all);
         }
 
         // bass mono: the side signal loses everything below the frequency (tight, centred low end)

@@ -31,6 +31,9 @@ pub fn packs_dir() -> Option<PathBuf> {
 pub fn tables_dir() -> Option<PathBuf> {
     base_dir().map(|b| b.join("Tables"))
 }
+pub fn racks_dir() -> Option<PathBuf> {
+    base_dir().map(|b| b.join("Racks"))
+}
 pub fn noises_dir() -> Option<PathBuf> {
     base_dir().map(|b| b.join("Noises"))
 }

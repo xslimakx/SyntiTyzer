@@ -103,6 +103,8 @@ pub struct Gui {
     pub last_cc_seen: u32,
     pub pmap: Vec<(String, nih_plug::params::internals::ParamPtr)>,
     pub fx_drag: Option<usize>,
+    pub fx_scroll: f32,
+    pub fx_scroll_to: Option<usize>,
     /// oscillator whose unison settings are open
     pub uni_pop: Option<usize>,
     pub fx_menu: bool,
@@ -385,6 +387,8 @@ impl Gui {
             last_cc_seen: 0,
             pmap: Vec::new(),
             fx_drag: None,
+            fx_scroll: 0.0,
+            fx_scroll_to: None,
             uni_pop: std::env::var("NYASHK_UNI").ok().and_then(|v| v.parse().ok()),
             fx_menu: false,
             fx_mig: 0,
@@ -464,7 +468,7 @@ impl Gui {
         }
     }
 
-    fn say(&mut self, now: f64, t: impl Into<String>) {
+    pub fn say(&mut self, now: f64, t: impl Into<String>) {
         self.status = t.into();
         self.status_until = now + 4.0;
     }
@@ -656,25 +660,7 @@ pub fn create(params: Arc<SynthParams>, meters: Arc<Meters>, shared: Arc<Shared>
                                 }
                             }
                         }
-                        for (m, r) in bot_r.iter().enumerate() {
-                            match m {
-                                0 => {
-                                    let _c = CatGuard::new(K::ENV);
-                                    let _p = PicGuard::new(PIC::ENV);
-                                    env_module(ui, setter, p, st, *r, now);
-                                }
-                                1 => {
-                                    let _c = CatGuard::new(K::LFO);
-                                    let _p = PicGuard::new(PIC::LFO);
-                                    lfo_module(ui, setter, p, &shared, &meters, st, *r);
-                                }
-                                _ => {
-                                    let _c = CatGuard::new(K::VOICE);
-                                    let _p = PicGuard::new(PIC::VOICING);
-                                    voicing_module(ui, setter, p, st, *r);
-                                }
-                            }
-                        }
+                        mod_row(ui, setter, p, &shared, &meters, st, &bot_r, now);
                         if st.layout_edit {
                             layout_overlay(ui, st, &top_r, &bot_r, now);
                         }
@@ -682,7 +668,7 @@ pub fn create(params: Arc<SynthParams>, meters: Arc<Meters>, shared: Arc<Shared>
                     6 => {
                         let _c = CatGuard::new(K::VOICE);
                         let _p = PicGuard::new(PIC::MIX);
-                        let c = page_panel(ui, "MIX", rect(14.0, 56.0, 1430.0, 690.0));
+                        let c = page_panel(ui, "MIX", rect(14.0, 56.0, 1430.0, 336.0));
                         mix_page(ui, setter, p, st, c);
                     }
                     1 => {
@@ -696,30 +682,17 @@ pub fn create(params: Arc<SynthParams>, meters: Arc<Meters>, shared: Arc<Shared>
                     2 => {
                         let _c = CatGuard::new(K::MATRIX);
                         let _p = PicGuard::new(PIC::MATRIX);
-                        let c = page_panel(ui, "MODULATION MATRIX  (all routes. Add one here, or drag a chip from the bottom strip onto a knob on SOUND / FX / SETTINGS)", rect(14.0, 56.0, 1430.0, 690.0));
-                        matrix_tab(ui, setter, p, st, c);
+                        let c = page_panel(ui, "MODULATION MATRIX  (all routes. Add one here, or drag a chip from the bottom strip onto a knob on SOUND / FX / SETTINGS)", rect(14.0, 56.0, 1430.0, 336.0));
+                        matrix_tab(ui, setter, p, &meters, st, c);
                     }
                     3 => {
                         let _c = CatGuard::new(K::FX);
                         let _p = PicGuard::new(PIC::FX);
-                        let c = page_panel(ui, "EFFECTS", rect(14.0, 56.0, 1430.0, 690.0));
+                        let c = page_panel(ui, "EFFECTS", rect(14.0, 56.0, 1430.0, 336.0));
                         let sr = fxui::fx_tab(ui, setter, p, st, c);
-                        painter.rect_filled(sr, rad(4), shade(-0.023));
-                        painter.rect_stroke(sr, rad(4), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
-                        let inner = sr.shrink2(Vec2::new(40.0, 14.0));
-                        let sp = painter.with_clip_rect(sr);
-                        for db in [-60.0f32, -40.0, -20.0, 0.0] {
-                            let y = inner.bottom() - inner.height() * (db + 80.0) / 80.0;
-                            sp.line_segment([Pos2::new(inner.left(), y), Pos2::new(inner.right(), y)], Stroke::new(1.0_f32, shade(0.044)));
-                            sp.text(Pos2::new(inner.left() - 6.0, y), Align2::RIGHT_CENTER, format!("{db:.0}"), mono(8.5), DIM());
+                        if sr.height() > 40.0 && sr.width() > 100.0 {
+                            painter.text(sr.center(), Align2::CENTER_CENTER, "This chain is empty. Press  + ADD EFFECT  on the left.", mono(12.0), DIM());
                         }
-                        for (f, t) in [(50.0f32, "50"), (100.0, "100"), (200.0, "200"), (500.0, "500"), (1000.0, "1k"), (2000.0, "2k"), (5000.0, "5k"), (10000.0, "10k")] {
-                            let x = inner.left() + inner.width() * (f / 20.0).ln() / 1000.0f32.ln();
-                            sp.line_segment([Pos2::new(x, inner.top()), Pos2::new(x, inner.bottom())], Stroke::new(1.0_f32, shade(0.044)));
-                            sp.text(Pos2::new(x, inner.bottom() + 8.0), Align2::CENTER_CENTER, t, mono(8.5), DIM());
-                        }
-                        draw_spectrum(&sp, inner, &st.spec, st.spec_fs, -80.0, shade(0.680));
-                        sp.text(Pos2::new(sr.right() - 10.0, sr.top() + 10.0), Align2::RIGHT_CENTER, "OUTPUT SPECTRUM", mono(9.5), DIM());
                     }
                     4 => {
                         let _c = CatGuard::new(K::SEQ);
@@ -748,6 +721,11 @@ pub fn create(params: Arc<SynthParams>, meters: Arc<Meters>, shared: Arc<Shared>
                             settings_tab(ui, setter, p, &meters, st, c);
                         }
                     }
+                }
+
+                if matches!(st.tab, 6 | 3 | 2) {
+                    let (_, bot_r) = osc_page_rects(&st.ucfg, o);
+                    mod_row(ui, setter, p, &shared, &meters, st, &bot_r, now);
                 }
 
                 // ================================================= bottom strip: sources, macros, voice
@@ -819,6 +797,30 @@ pub fn create(params: Arc<SynthParams>, meters: Arc<Meters>, shared: Arc<Shared>
             }
         },
     )
+}
+
+/// The modulators under a page: envelopes, LFOs and voicing.
+#[allow(clippy::too_many_arguments)]
+fn mod_row(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, meters: &Meters, st: &mut Gui, bot_r: &[Rect; 3], now: f64) {
+    for (m, r) in bot_r.iter().enumerate() {
+        match m {
+            0 => {
+                let _c = CatGuard::new(K::ENV);
+                let _p = PicGuard::new(PIC::ENV);
+                env_module(ui, setter, p, st, *r, now);
+            }
+            1 => {
+                let _c = CatGuard::new(K::LFO);
+                let _p = PicGuard::new(PIC::LFO);
+                lfo_module(ui, setter, p, shared, meters, st, *r);
+            }
+            _ => {
+                let _c = CatGuard::new(K::VOICE);
+                let _p = PicGuard::new(PIC::VOICING);
+                voicing_module(ui, setter, p, st, *r);
+            }
+        }
+    }
 }
 
 /// Computer keyboard as a piano (Ableton layout: A W S E D F T G Y H U J K O L P ;  - Z / X = octave).
@@ -2090,7 +2092,6 @@ fn osc_knobs(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, r
     let y2 = r.top() + 274.0;
     let w4 = ((r.width() - 16.0) / 4.0).floor();
     // ---- row 1: unison
-    let w1 = ((r.width() - 16.0) / 5.0).floor();
     if sm && op.mode.value() == OscMode::Granular {
         // grains have no unison: the row holds the grain controls instead
         // destinations of this oscillator, in the order of `ModDst` from `AGScan`
@@ -4061,7 +4062,9 @@ fn lfo_cards(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared
 
 // ===================================================================== MATRIX tab
 
-fn matrix_tab(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, c: Rect) {
+fn matrix_tab(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, meters: &Meters, st: &mut Gui, c: Rect) {
+    let live = meters.live_sources();
+    ui.ctx().request_repaint();
     let hy = c.top() + 4.0;
     let _ = &st;
     let colw = (c.width() - 24.0) / 2.0;
@@ -4091,6 +4094,15 @@ fn matrix_tab(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, 
         ui.painter().text(Pos2::new(c.left() + 154.0, y + 12.0), Align2::CENTER_CENTER, "->", mono(11.0), if active { WHITE() } else { DIM() });
         crate::menus::enum_menu(ui, setter, &s.dst, &format!("mdst{i}"), Rect::from_min_size(Pos2::new(c.left() + 168.0, y), Vec2::new(150.0, 23.0)), 12.0, crate::menus::dst_cat);
         h_slider(ui, setter, &s.amount, Rect::from_min_size(Pos2::new(c.left() + 328.0, y + 5.0), Vec2::new(70.0, 14.0)), &format!("mamt{i}"), true, "Modulation amount (double-click to reset)");
+        if active && s.on.value() {
+            // live output of this route, under the amount slider (centre = no change)
+            let v = (live[s.src.value() as usize] * s.amount.value()).clamp(-1.0, 1.0);
+            let tr = Rect::from_min_size(Pos2::new(c.left() + 328.0, y + 21.0), Vec2::new(70.0, 3.0));
+            ui.painter().rect_filled(tr, rad(1), shade(0.06));
+            let (a, b) = (tr.center().x, tr.center().x + v * 35.0);
+            ui.painter().rect_filled(Rect::from_min_max(Pos2::new(a.min(b), tr.top()), Pos2::new(a.max(b), tr.bottom())), rad(1), ACCENT());
+            ui.painter().circle_filled(Pos2::new(c.left() - 1.0, y + 12.0), 1.5 + 2.0 * v.abs(), ACCENT());
+        }
         ui.painter().text(Pos2::new(c.left() + 404.0, y + 12.0), Align2::LEFT_CENTER, format!("{:+.0}%", s.amount.value() * 100.0), mono(9.5), if active { WHITE() } else { DIM() });
         h_slider(ui, setter, &s.curve, Rect::from_min_size(Pos2::new(c.left() + 448.0, y + 5.0), Vec2::new(60.0, 14.0)), &format!("mcur{i}"), true, "Response curve: left = fast start, right = slow start (double-click to reset)");
         if pill_tip(ui, Rect::from_min_size(Pos2::new(c.left() + 518.0, y + 1.0), Vec2::new(30.0, 21.0)), "UNI", s.uni.value(), "Unipolar: the source only pushes one way (LFO 0..1 instead of -1..1)") {
@@ -4512,7 +4524,7 @@ fn mix_page(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, c:
     let card = |r: Rect, title: &str, lit: bool| {
         pa.rect_filled(r, rad(6), shade(0.021));
         pa.rect_stroke(r, rad(6), Stroke::new(1.0_f32, if lit { mix(LINE(), ACCENT(), 0.4) } else { LINE() }), StrokeKind::Inside);
-        pa.text(Pos2::new(r.center().x, r.top() + 44.0), Align2::CENTER_CENTER, title, mono(12.0), if lit { WHITE() } else { DIM() });
+        pa.text(Pos2::new(r.left() + 34.0, r.top() + 16.0), Align2::LEFT_CENTER, title, mono(11.5), if lit { WHITE() } else { DIM() });
     };
     // sources
     let srcs: [(&str, usize); 5] = [("SUB", 3), ("OSC A", 0), ("OSC B", 1), ("OSC C", 2), ("NOISE", 4)];
@@ -4533,60 +4545,60 @@ fn mix_page(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, c:
         let lit = onp.map(|b| b.value()).unwrap_or(p.noise_type.value() != NoiseType::None);
         card(r, name, lit);
         if let Some(b) = onp {
-            power_btn(ui, setter, b, Pos2::new(r.center().x, r.top() + 20.0), "On / off");
+            power_btn(ui, setter, b, Pos2::new(r.left() + 18.0, r.top() + 16.0), "On / off");
         }
         // routing: filter 1 / filter 2 (both = split), neither = straight to the output
         let f1 = [&p.f1.fl_a, &p.f1.fl_b, &p.f1.fl_c, &p.f1.fl_sub, &p.f1.fl_noise][*si];
         let f2 = [&p.f2.fl_a, &p.f2.fl_b, &p.f2.fl_c, &p.f2.fl_sub, &p.f2.fl_noise][*si];
-        pa.text(Pos2::new(r.center().x, r.top() + 70.0), Align2::CENTER_CENTER, "ROUTE", mono(8.5), DIM());
+        pa.text(Pos2::new(r.center().x, r.top() + 36.0), Align2::CENTER_CENTER, "ROUTE", mono(8.5), DIM());
         let bw = (w - 24.0) / 2.0;
-        if pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 80.0), Vec2::new(bw, 22.0)), "F1", f1.value(), "Through filter 1") {
+        if pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 44.0), Vec2::new(bw, 22.0)), "F1", f1.value(), "Through filter 1") {
             set_b(setter, f1, !f1.value());
         }
-        if pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 16.0 + bw, r.top() + 80.0), Vec2::new(bw, 22.0)), "F2", f2.value(), "Through filter 2") {
+        if pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 16.0 + bw, r.top() + 44.0), Vec2::new(bw, 22.0)), "F2", f2.value(), "Through filter 2") {
             set_b(setter, f2, !f2.value());
         }
         let dest = match (f1.value() && p.f1.fl_on.value(), f2.value() && p.f2.fl_on.value()) { (true, true) => "F1 + F2", (true, false) => "FILTER 1", (false, true) => "FILTER 2", _ => "DIRECT" };
-        pa.text(Pos2::new(r.center().x, r.top() + 116.0), Align2::CENTER_CENTER, dest, mono(9.0), ACCENT());
-        knob_s(ui, setter, pan, "PAN", cell(r.left() + (w - 60.0) * 0.5, r.top() + 132.0, 60.0), "Stereo position", true);
-        let fr = Rect::from_min_max(Pos2::new(r.center().x - 12.0, r.top() + 214.0), Pos2::new(r.center().x + 12.0, r.bottom() - 40.0));
+        pa.text(Pos2::new(r.center().x, r.top() + 78.0), Align2::CENTER_CENTER, dest, mono(9.0), ACCENT());
+        knob_s(ui, setter, pan, "PAN", cell(r.left() + 6.0, r.top() + 150.0, 60.0), "Stereo position", true);
+        let fr = Rect::from_min_max(Pos2::new(r.right() - 48.0, r.top() + 96.0), Pos2::new(r.right() - 24.0, r.bottom() - 28.0));
         v_fader(ui, setter, lvl, fr, &format!("mixf{k}"), ACCENT(), "Level (double-click: default)");
-        pa.text(Pos2::new(r.center().x, r.bottom() - 22.0), Align2::CENTER_CENTER, lvl.normalized_value_to_string(lvl.unmodulated_normalized_value(), true), mono(10.5), WHITE());
+        pa.text(Pos2::new(r.center().x, r.bottom() - 14.0), Align2::CENTER_CENTER, lvl.normalized_value_to_string(lvl.unmodulated_normalized_value(), true), mono(10.5), WHITE());
     }
     // filters
     for (k, (name, fl)) in [("FILTER 1", &p.f1), ("FILTER 2", &p.f2)].iter().enumerate() {
         let r = strip_rect(5 + k);
         let _cg = CatGuard::new(K::FILTER);
         card(r, name, fl.fl_on.value());
-        power_btn(ui, setter, &fl.fl_on, Pos2::new(r.center().x, r.top() + 20.0), "Filter on / off");
-        pa.text(Pos2::new(r.center().x, r.top() + 70.0), Align2::CENTER_CENTER, "TYPE", mono(8.5), DIM());
-        filter_combo(ui, setter, &fl.fl_type, &format!("mixft{k}"), Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 80.0), Vec2::new(w - 16.0, 22.0)), 10.0);
-        if k == 1 && pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 106.0), Vec2::new(w - 16.0, 20.0)), "SERIES", p.fl_serial.value(), "Filter 1 feeds filter 2") {
+        power_btn(ui, setter, &fl.fl_on, Pos2::new(r.left() + 18.0, r.top() + 16.0), "Filter on / off");
+        pa.text(Pos2::new(r.center().x, r.top() + 36.0), Align2::CENTER_CENTER, "TYPE", mono(8.5), DIM());
+        filter_combo(ui, setter, &fl.fl_type, &format!("mixft{k}"), Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 44.0), Vec2::new(w - 16.0, 22.0)), 10.0);
+        if k == 1 && pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 70.0), Vec2::new(w - 16.0, 20.0)), "SERIES", p.fl_serial.value(), "Filter 1 feeds filter 2") {
             set_b(setter, &p.fl_serial, !p.fl_serial.value());
         }
-        knob_s(ui, setter, &fl.cutoff, "CUTOFF", cell(r.left() + (w - 60.0) * 0.5, r.top() + 132.0, 60.0), "Cutoff", false);
-        knob_s(ui, setter, &fl.res, "RES", cell(r.left() + (w - 60.0) * 0.5, r.top() + 204.0, 60.0), "Resonance", false);
-        knob_s(ui, setter, &fl.drive, "DRIVE", cell(r.left() + (w - 60.0) * 0.5, r.top() + 276.0, 60.0), "Drive", false);
-        knob_s(ui, setter, &fl.fl_mix, "MIX", cell(r.left() + (w - 60.0) * 0.5, r.top() + 348.0, 60.0), "Dry / filtered", false);
+        knob_s(ui, setter, &fl.cutoff, "CUTOFF", cell(r.left() + 6.0 + 0.0 * (w - 12.0) * 0.5, r.top() + 104.0, (w - 12.0) * 0.5), "Cutoff", false);
+        knob_s(ui, setter, &fl.res, "RES", cell(r.left() + 6.0 + 1.0 * (w - 12.0) * 0.5, r.top() + 104.0, (w - 12.0) * 0.5), "Resonance", false);
+        knob_s(ui, setter, &fl.drive, "DRIVE", cell(r.left() + 6.0 + 0.0 * (w - 12.0) * 0.5, r.top() + 180.0, (w - 12.0) * 0.5), "Drive", false);
+        knob_s(ui, setter, &fl.fl_mix, "MIX", cell(r.left() + 6.0 + 1.0 * (w - 12.0) * 0.5, r.top() + 180.0, (w - 12.0) * 0.5), "Dry / filtered", false);
     }
     // FX bus 2 and the main output
     let cg = CatGuard::new(K::FX);
     let r = strip_rect(7);
     card(r, "BUS 2", true);
-    pa.text(Pos2::new(r.center().x, r.top() + 70.0), Align2::CENTER_CENTER, "FX BUS 2 LEVEL", mono(8.5), DIM());
-    let fr = Rect::from_min_max(Pos2::new(r.center().x - 12.0, r.top() + 214.0), Pos2::new(r.center().x + 12.0, r.bottom() - 40.0));
+    pa.text(Pos2::new(r.center().x, r.top() + 44.0), Align2::CENTER_CENTER, "FX BUS 2 LEVEL", mono(8.5), DIM());
+    let fr = Rect::from_min_max(Pos2::new(r.right() - 48.0, r.top() + 96.0), Pos2::new(r.right() - 24.0, r.bottom() - 28.0));
     v_fader(ui, setter, &p.fx2_level, fr, "mixbus2", MODC(), "Level of FX bus 2");
-    pa.text(Pos2::new(r.center().x, r.bottom() - 22.0), Align2::CENTER_CENTER, p.fx2_level.normalized_value_to_string(p.fx2_level.unmodulated_normalized_value(), true), mono(10.5), WHITE());
+    pa.text(Pos2::new(r.center().x, r.bottom() - 14.0), Align2::CENTER_CENTER, p.fx2_level.normalized_value_to_string(p.fx2_level.unmodulated_normalized_value(), true), mono(10.5), WHITE());
     drop(cg);
     let r = strip_rect(8);
     card(r, "MAIN", true);
-    if pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 80.0), Vec2::new(w - 16.0, 22.0)), "BASS MONO", p.bass_mono.value(), "Mono below the frequency") {
+    if pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 44.0), Vec2::new(w - 16.0, 22.0)), "BASS MONO", p.bass_mono.value(), "Mono below the frequency") {
         set_b(setter, &p.bass_mono, !p.bass_mono.value());
     }
-    knob_s(ui, setter, &p.bass_mono_f, "MONO BELOW", cell(r.left() + (w - 60.0) * 0.5, r.top() + 132.0, 60.0), "Bass mono frequency", false);
-    let fr = Rect::from_min_max(Pos2::new(r.center().x - 12.0, r.top() + 214.0), Pos2::new(r.center().x + 12.0, r.bottom() - 40.0));
+    knob_s(ui, setter, &p.bass_mono_f, "MONO BELOW", cell(r.left() + 6.0, r.top() + 150.0, 60.0), "Bass mono frequency", false);
+    let fr = Rect::from_min_max(Pos2::new(r.right() - 48.0, r.top() + 96.0), Pos2::new(r.right() - 24.0, r.bottom() - 28.0));
     v_fader(ui, setter, &p.master, fr, "mixmain", WHITE(), "Main output level");
-    pa.text(Pos2::new(r.center().x, r.bottom() - 22.0), Align2::CENTER_CENTER, p.master.normalized_value_to_string(p.master.unmodulated_normalized_value(), true), mono(10.5), WHITE());
+    pa.text(Pos2::new(r.center().x, r.bottom() - 14.0), Align2::CENTER_CENTER, p.master.normalized_value_to_string(p.master.unmodulated_normalized_value(), true), mono(10.5), WHITE());
     let _ = st;
 }
 

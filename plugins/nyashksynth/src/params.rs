@@ -1920,9 +1920,9 @@ pub struct SynthParams {
     // ---- effects: two busses (each a full rack), routing between them
     #[nested(group = "FX")]
     pub fx: FxBank,
-    /// Effect rack: slots 0..RACK_SLOTS = bus 1, the rest bus 2.
+    /// Effect rack: slots 0..RACK_SLOTS = bus 1, then bus 2, then the MAIN bus.
     #[nested(array, group = "FX Rack")]
-    pub rk: [FxSlotP; 2 * RACK_SLOTS],
+    pub rk: [FxSlotP; 3 * RACK_SLOTS],
     /// 0 = the effects still live in the old fixed banks (old presets), 1 = the rack is in use.
     #[id = "fxrv"]
     pub rackver: IntParam,

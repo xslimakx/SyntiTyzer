@@ -1383,6 +1383,8 @@ impl Chain {
 pub struct FxRack {
     fs: f32,
     bus: [Chain; 2],
+    /// the MAIN chain: everything passes through it after the two busses
+    pub main: Chain,
     xo: [[[Bq; 2]; 2]; 2], // [low/high][stage][channel]
     xo2: [[[Bq; 2]; 2]; 2],
     tmp: [Vec<f32>; 6],
@@ -1394,10 +1396,11 @@ impl FxRack {
         for b in self.bus.iter_mut() {
             b.set_ir(ir.clone());
         }
+        self.main.set_ir(ir);
     }
 
     pub fn new(fs: f32) -> Self {
-        Self { fs, bus: [Chain::new(fs), Chain::new(fs)], xo: [[[Bq::default(); 2]; 2]; 2], xo2: [[[Bq::default(); 2]; 2]; 2], tmp: Default::default() }
+        Self { fs, bus: [Chain::new(fs), Chain::new(fs)], main: Chain::new(fs), xo: [[[Bq::default(); 2]; 2]; 2], xo2: [[[Bq::default(); 2]; 2]; 2], tmp: Default::default() }
     }
 
     pub fn reset(&mut self) {
