@@ -772,7 +772,7 @@ pub fn create(params: Arc<SynthParams>, meters: Arc<Meters>, shared: Arc<Shared>
                         st.ms_dirty = None;
                     }
                 }
-                drop_files(ui, setter, p, &shared, st, o, now);
+                drop_files(ui, setter, p, &shared, &meters, st, o, now);
 
                 // resize grip (keeps proportions)
                 let grip = Rect::from_min_size(full.max - Vec2::splat(13.0), Vec2::splat(13.0));
@@ -1180,7 +1180,7 @@ fn master_section(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, meters: &M
 // ===================================================================== overlays
 
 /// Drag and drop from a file manager: audio -> wavetable / sample / granular (or noise over the SUB/NOISE panel), .nyp -> preset.
-fn drop_files(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, st: &mut Gui, o: Pos2, now: f64) {
+fn drop_files(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, meters: &Meters, st: &mut Gui, o: Pos2, now: f64) {
     // the modules where they really are (the order is the user's)
     let (top_r, bot_r) = osc_page_rects(&st.ucfg, o);
     let (area_a, area_b, area_c) = (top_r[1], top_r[2], top_r[3]);
@@ -1222,6 +1222,23 @@ fn drop_files(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Share
                 dropped = v;
                 pos = p;
             }
+            (Ok(v), PickFor::SaveMidi) => {
+                let map = p.cc_map.lock().map(|g| g.clone()).unwrap_or_default();
+                match std::fs::write(&v[0], map) {
+                    Ok(()) => st.say(now, format!("MIDI map saved to {}", v[0].display())),
+                    Err(e) => st.say(now, e.to_string()),
+                }
+            }
+            (Ok(v), PickFor::LoadMidi) => match std::fs::read_to_string(&v[0]) {
+                Ok(t) => {
+                    if let Ok(mut g) = p.cc_map.lock() {
+                        *g = t.trim().to_string();
+                    }
+                    crate::rebuild_cc_map(p, meters);
+                    st.say(now, "MIDI map loaded".to_string());
+                }
+                Err(e) => st.say(now, e.to_string()),
+            },
             (Ok(v), PickFor::ExportTheme) => {
                 let path = &v[0];
                 match std::fs::write(path, theme::to_text_full(&st.ucfg.pal, &st.ucfg.imgs)) {
@@ -4302,77 +4319,9 @@ fn pattern_editor(ui: &mut Ui, p: &SynthParams, r: Rect) {
 
 // ===================================================================== bottom strip
 
-/// The main menu: a small panel under the menu button.
-fn main_menu(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, st: &mut Gui, o: Pos2, now: f64) {
-    if !st.menu_open {
-        return;
-    }
-    let r = Rect::from_min_size(Pos2::new(o.x + 506.0, o.y + 44.0), Vec2::new(220.0, 202.0));
-    let pa = ui.painter().clone();
-    pa.rect_filled(r.expand(2.0), rad(8), Color32::from_black_alpha(120));
-    pa.rect_filled(r, rad(7), PANEL2());
-    pa.rect_stroke(r, rad(7), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
-    let item = |ui: &mut Ui, k: usize, t: &str, tip: &str| pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 8.0 + 26.0 * k as f32), Vec2::new(r.width() - 16.0, 22.0)), t, false, tip);
-    if item(ui, 0, "INIT PATCH", "Reset to the Init sound") {
-        if let Some(rf) = st.presets.iter().find(|q| q.name == "Init").cloned() {
-            if let Err(e) = presets::load(setter, p, shared, &rf) {
-                st.say(now, e);
-            }
-        }
-        st.menu_open = false;
-    }
-    if item(ui, 1, "RANDOM PATCH", "Make a new random sound") {
-        let seed = (now * 1000.0) as u64 ^ 0x9E37_79B9_7F4A_7C15;
-        randomize(setter, p, shared, seed);
-        st.say(now, "random sound".to_string());
-        st.menu_open = false;
-    }
-    if item(ui, 2, "HYBRIDIZE", "Mix the current sound with a random preset") {
-        if st.presets.is_empty() {
-            st.presets = presets::list_all();
-        }
-        let cur = p.preset_name.lock().map(|g| g.clone()).unwrap_or_default();
-        let pool: Vec<presets::PresetRef> = st.presets.iter().filter(|q| q.name != cur && q.name != "Init").cloned().collect();
-        if !pool.is_empty() {
-            let seed = (now * 1000.0) as u64 ^ 0xA076_1D64_78BD_642F;
-            let pick = &pool[(seed >> 7) as usize % pool.len()];
-            match presets::hybridize(setter, p, shared, pick, seed) {
-                Ok(()) => st.say(now, format!("hybrid with {}", pick.name)),
-                Err(e) => st.say(now, e),
-            }
-        }
-        st.menu_open = false;
-    }
-    pa.text(Pos2::new(r.left() + 10.0, r.top() + 94.0), Align2::LEFT_CENTER, "COPY OSCILLATOR", mono(9.0), DIM());
-    if pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 152.0), Vec2::new(r.width() - 16.0, 20.0)), "THEME & LAYOUT...", false, "Colours, pictures, roundness; make and share themes") {
-        st.tab = 5;
-        st.set_page = 1;
-        st.themes = theme::list();
-        st.menu_open = false;
-    }
-    if pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 176.0), Vec2::new(r.width() - 16.0, 20.0)), if st.layout_edit { "DONE MOVING MODULES" } else { "MOVE MODULES" }, st.layout_edit, "LAYOUT mode: drag a module of the OSC page onto another to swap them") {
-        st.layout_edit = !st.layout_edit;
-        st.tab = 0;
-        st.menu_open = false;
-    }
-    let pairs = [(0usize, 1usize), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1)];
-    for (k, (f, t)) in pairs.iter().enumerate() {
-        let rr = Rect::from_min_size(Pos2::new(r.left() + 8.0 + 69.0 * (k % 3) as f32, r.top() + 102.0 + 22.0 * (k / 3) as f32), Vec2::new(66.0, 20.0));
-        if pill_tip(ui, rr, &format!("{} > {}", OSC_NAMES[*f], OSC_NAMES[*t]), false, "Copy the first oscillator onto the second one") {
-            copy_osc(setter, p, shared, *f, *t);
-            st.say(now, format!("{} copied to {}", OSC_NAMES[*f], OSC_NAMES[*t]));
-            st.menu_open = false;
-        }
-    }
-    // a click elsewhere closes it
-    if ui.input(|i| i.pointer.any_pressed()) {
-        if let Some(pp) = ui.input(|i| i.pointer.interact_pos()) {
-            if !r.contains(pp) && !Rect::from_min_size(Pos2::new(o.x + 484.0, o.y + 14.0), Vec2::new(28.0, 26.0)).contains(pp) {
-                st.menu_open = false;
-            }
-        }
-    }
-}
+#[path = "menu.rs"]
+mod menu;
+use menu::main_menu;
 
 /// Vertical fader for a level parameter (MIX view).
 fn v_fader(ui: &mut Ui, setter: &ParamSetter, prm: &FloatParam, r: Rect, id: &str, col: Color32, tip: &str) {
@@ -5479,6 +5428,9 @@ pub enum PickFor {
     At(Pos2),
     /// write the current theme to the chosen file
     ExportTheme,
+    /// write / read the MIDI controller bindings
+    SaveMidi,
+    LoadMidi,
 }
 
 /// A small "open file" button: opens the system file window; the chosen files are then handled

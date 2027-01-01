@@ -123,3 +123,15 @@ mod clean_name_tests {
         assert_eq!(clean_name("CON"), "CON_");
     }
 }
+
+/// Open a web page in the system browser.
+pub fn open_url(url: &str) {
+    let cmd = if cfg!(target_os = "windows") {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let _ = std::process::Command::new(cmd).arg(url).spawn();
+}
