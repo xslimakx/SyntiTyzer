@@ -114,6 +114,8 @@ pub(crate) struct WindowInner {
     pub(crate) window_info: WindowInfo,
     visual_id: Visualid,
     mouse_cursor: Cell<MouseCursor>,
+    /// host windows whose file drops were redirected to us
+    dnd_taken: Vec<DndTaken>,
 
     pub(crate) close_requested: Cell<bool>,
     /// NyashkTune: set when X discarded (part of) the window contents (Expose / MapNotify);
@@ -304,37 +306,16 @@ impl<'a> Window<'a> {
         // accept files dragged from a file manager (XDND version 5)
         xcb_connection.conn.change_property32(PropMode::REPLACE, window_id, xcb_connection.atoms.XdndAware, AtomEnum::ATOM, &[5])?;
 
-        // Plugin in a host: file managers talk to the top-level window, not to us. When that window does
-        // not take file drops itself, offer to receive them for it (XDND proxy). Best effort, errors ignored.
-        if parent.is_some() {
-            let _ = (|| -> Result<(), Box<dyn std::error::Error>> {
-                use x11rb::protocol::xproto::ConnectionExt;
-                let a = &xcb_connection.atoms;
-                let conn = &xcb_connection.conn;
-                let mut cur = parent_id;
-                let mut top = parent_id;
-                for _ in 0..32 {
-                    let has_state = conn.get_property(false, cur, a.WM_STATE, AtomEnum::ANY, 0, 1)?.reply()?.type_ != 0;
-                    top = cur;
-                    if has_state {
-                        break;
-                    }
-                    let tree = conn.query_tree(cur)?.reply()?;
-                    if tree.parent == 0 || tree.parent == tree.root {
-                        break;
-                    }
-                    cur = tree.parent;
-                }
-                let aware = conn.get_property(false, top, a.XdndAware, AtomEnum::ANY, 0, 1)?.reply()?.type_ != 0;
-                crate::nylog(&format!("dnd: top-level window {top}, host takes drops itself: {aware}"));
-                if !aware && top != window_id {
-                    conn.change_property32(PropMode::REPLACE, top, a.XdndAware, AtomEnum::ATOM, &[5])?;
-                    conn.change_property32(PropMode::REPLACE, top, a.XdndProxy, AtomEnum::WINDOW, &[window_id])?;
-                    conn.change_property32(PropMode::REPLACE, window_id, a.XdndProxy, AtomEnum::WINDOW, &[window_id])?;
-                }
-                Ok(())
-            })();
-        }
+        // Plugin in a host: file managers talk to the topmost window that accepts drops, not to us.
+        // Offer to receive them for it (XDND proxy). Best effort, errors ignored.
+        let dnd_taken = match parent {
+            Some(_) => {
+                let size = window_info.physical_size();
+                take_over_drops(&xcb_connection, parent_id, window_id, size.width, size.height)
+                    .unwrap_or_default()
+            }
+            None => Vec::new(),
+        };
 
         xcb_connection.conn.flush()?;
 
@@ -381,6 +362,7 @@ impl<'a> Window<'a> {
             window_info,
             visual_id: visual_info.visual_id,
             mouse_cursor: Cell::new(MouseCursor::default()),
+            dnd_taken,
 
             close_requested: Cell::new(false),
             exposed: Cell::new(true),
@@ -582,4 +564,93 @@ unsafe impl<'a> HasRawDisplayHandle for Window<'a> {
 
 pub fn copy_to_clipboard(_data: &str) {
     todo!()
+}
+
+impl Drop for WindowInner {
+    fn drop(&mut self) {
+        give_back_drops(&self.xcb_connection, &self.dnd_taken);
+    }
+}
+
+/// A window of the host and what its drop properties were before we changed them.
+pub(crate) struct DndTaken {
+    window: u32,
+    aware: Option<u32>,
+    proxy: Option<u32>,
+}
+
+/// Make file drops on the host windows around the editor arrive here.
+///
+/// A window that only wraps the editor (a floating plugin window, possibly with a title bar and a
+/// toolbar) is taken over even when the host marked it as accepting drops, because a drop on it is
+/// meant for the plugin. A bigger window (the editor is docked inside the DAW's own window) is left
+/// alone unless nothing there accepts drops at all.
+fn take_over_drops(
+    xcb: &XcbConnection, parent: u32, window: u32, width: u32, height: u32,
+) -> Result<Vec<DndTaken>, Box<dyn std::error::Error>> {
+    use x11rb::protocol::xproto::ConnectionExt;
+    let a = &xcb.atoms;
+    let conn = &xcb.conn;
+    let value = |w: u32, atom: u32| -> Result<Option<u32>, Box<dyn std::error::Error>> {
+        let r = conn.get_property(false, w, atom, AtomEnum::ANY, 0, 1)?.reply()?;
+        let first = r.value32().and_then(|mut v| v.next());
+        Ok(first)
+    };
+    // the host's windows from our parent up to the top-level one
+    let mut chain = Vec::new();
+    let mut cur = parent;
+    for _ in 0..32 {
+        chain.push(cur);
+        if value(cur, a.WM_STATE)?.is_some() {
+            break;
+        }
+        let tree = conn.query_tree(cur)?.reply()?;
+        if tree.parent == 0 || tree.parent == tree.root {
+            break;
+        }
+        cur = tree.parent;
+    }
+    let mut wraps = Vec::new();
+    let mut any_aware = false;
+    for &w in &chain {
+        let g = conn.get_geometry(w)?.reply()?;
+        wraps.push(g.width as u32 <= width + 120 && g.height as u32 <= height + 240);
+        any_aware |= value(w, a.XdndAware)?.is_some();
+    }
+    let top = *chain.last().unwrap_or(&parent);
+    let mut taken = Vec::new();
+    for (&w, &wrap) in chain.iter().zip(&wraps) {
+        if w == window || !(wrap || (w == top && !any_aware)) {
+            continue;
+        }
+        let old = DndTaken { window: w, aware: value(w, a.XdndAware)?, proxy: value(w, a.XdndProxy)? };
+        crate::nylog(&format!("dnd: taking drops for host window {w} (was aware: {})", old.aware.is_some()));
+        conn.change_property32(PropMode::REPLACE, w, a.XdndAware, AtomEnum::ATOM, &[5])?;
+        conn.change_property32(PropMode::REPLACE, w, a.XdndProxy, AtomEnum::WINDOW, &[window])?;
+        taken.push(old);
+    }
+    if taken.is_empty() {
+        crate::nylog(&format!("dnd: host takes drops itself, top-level window {top} left alone"));
+    } else {
+        conn.change_property32(PropMode::REPLACE, window, a.XdndProxy, AtomEnum::WINDOW, &[window])?;
+    }
+    Ok(taken)
+}
+
+/// Put the host's windows back the way they were (it may keep them after the editor closes).
+pub(crate) fn give_back_drops(xcb: &XcbConnection, taken: &[DndTaken]) {
+    use x11rb::protocol::xproto::ConnectionExt;
+    let a = &xcb.atoms;
+    for t in taken {
+        for (atom, ty, old) in
+            [(a.XdndAware, AtomEnum::ATOM, t.aware), (a.XdndProxy, AtomEnum::WINDOW, t.proxy)]
+        {
+            // errors mean the window is already gone
+            let _ = match old {
+                Some(v) => xcb.conn.change_property32(PropMode::REPLACE, t.window, atom, ty, &[v]).map(drop),
+                None => xcb.conn.delete_property(t.window, atom).map(drop),
+            };
+        }
+    }
+    let _ = xcb.conn.flush();
 }

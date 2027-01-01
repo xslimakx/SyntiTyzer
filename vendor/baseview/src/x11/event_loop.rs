@@ -22,6 +22,9 @@ pub(super) struct EventLoop {
     buttons_down: u8,
     /// XDND: the window the current drag comes from, and whether it offers files
     dnd_source: Option<u32>,
+    /// the window the source believes it is talking to (ours, or a host window proxied to us);
+    /// every reply has to name it
+    dnd_target: u32,
     dnd_ok: bool,
     dnd_entered: bool,
     dnd_pos: crate::Point,
@@ -43,6 +46,7 @@ impl EventLoop {
             new_physical_size: None,
             buttons_down: 0,
             dnd_source: None,
+            dnd_target: 0,
             dnd_ok: false,
             dnd_entered: false,
             dnd_pos: crate::Point::new(0.0, 0.0),
@@ -372,6 +376,7 @@ impl EventLoop {
                 }
             }
             self.dnd_source = Some(src);
+            self.dnd_target = event.window;
             self.dnd_ok = types.contains(&a.TEXT_URI_LIST);
             dnd_log(&format!("enter from {src}, offers uri-list: {} ({} types)", self.dnd_ok, types.len()));
             self.dnd_entered = false;
@@ -406,7 +411,7 @@ impl EventLoop {
                 self.dnd_entered_logged = true;
                 dnd_log(&format!("position ({},{}) accepted={} action={}", rx, ry, self.dnd_ok, proposed));
             }
-            self.dnd_send(d[0], a.XdndStatus, [win, flag, 0, 0, act]);
+            self.dnd_send(d[0], a.XdndStatus, [self.dnd_target, flag, 0, 0, act]);
             true
         } else if event.type_ == a.XdndLeave {
             if self.dnd_entered {
@@ -421,7 +426,7 @@ impl EventLoop {
                 let _ = self.window.xcb_connection.conn.convert_selection(win, a.XdndSelection, a.TEXT_URI_LIST, a.NYASHK_DROP, d[2]);
                 let _ = self.window.xcb_connection.conn.flush();
             } else {
-                self.dnd_send(d[0], a.XdndFinished, [win, 0, 0, 0, 0]);
+                self.dnd_send(d[0], a.XdndFinished, [self.dnd_target, 0, 0, 0, 0]);
                 if self.dnd_entered {
                     self.dnd_emit(MouseEvent::DragLeft);
                 }
@@ -441,7 +446,7 @@ impl EventLoop {
         dnd_log(&format!("selection notify: property={} (expected {})", event.property, a.NYASHK_DROP));
         if event.property != a.NYASHK_DROP {
             if let Some(src) = self.dnd_source.take() {
-                self.dnd_send(src, a.XdndFinished, [win, 0, 0, 0, 0]);
+                self.dnd_send(src, a.XdndFinished, [self.dnd_target, 0, 0, 0, 0]);
             }
             return;
         }
@@ -454,7 +459,7 @@ impl EventLoop {
         dnd_log(&format!("received {} file(s)", files.len()));
         if let Some(src) = self.dnd_source.take() {
             let act = if self.dnd_action != 0 { self.dnd_action } else { a.XdndActionCopy };
-            self.dnd_send(src, a.XdndFinished, [win, 1, act, 0, 0]);
+            self.dnd_send(src, a.XdndFinished, [self.dnd_target, 1, act, 0, 0]);
         }
         self.dnd_entered = false;
         if !files.is_empty() {
