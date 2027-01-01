@@ -126,6 +126,9 @@ pub struct Gui {
     pub spec_fs: f32,
     meta: presets::Meta,
     tag_edit: String,
+    /// author and description of the preset shown in the browser
+    save_author: String,
+    save_desc: String,
     tag_for: String,
     pb: BState,
     save_name: String,
@@ -415,6 +418,8 @@ impl Gui {
             spec_fs: 48000.0,
             meta: presets::load_meta(),
             tag_edit: String::new(),
+            save_author: String::new(),
+            save_desc: String::new(),
             tag_for: String::new(),
             pb: BState::default(),
             save_name: std::env::var("NYASHK_SAVENAME").unwrap_or_default(),
@@ -1453,147 +1458,9 @@ fn overlays(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared,
     }
 }
 
-fn preset_overlay(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, st: &mut Gui, area: Rect, now: f64) {
-    if now - st.last_scan > 2.5 {
-        st.presets = presets::list_all();
-        st.last_scan = now;
-    }
-    let cur_name = p.preset_name.lock().map(|g| g.clone()).unwrap_or_default();
-    let items: Vec<BItem> = st
-        .presets
-        .iter()
-        .map(|r| {
-            let (rating, tags) = st.meta.get(&r.key()).cloned().unwrap_or((0, vec![]));
-            BItem { name: r.name.clone(), cat: r.cat.clone(), fav: st.favs.contains(&r.key()), user: r.is_user(), rating, tags }
-        })
-        .collect();
-    let sel = st.presets.iter().position(|r| r.name == cur_name);
-    let act = browse::browser(ui, area, "PRESETS", &items, sel, &mut st.pb, true, "presets");
-    // footer: save, delete, open folder
-    let f = browse::footer(area);
-    let y = f.top() + 4.0;
-    ui.painter().text(Pos2::new(f.left(), y + 12.0), Align2::LEFT_CENTER, "SAVE AS", mono(10.0), DIM());
-    let nr = Rect::from_min_size(Pos2::new(f.left() + 62.0, y), Vec2::new(250.0, 24.0));
-    let te = egui::TextEdit::singleline(&mut st.save_name).font(mono(12.0)).hint_text("preset name").desired_width(nr.width()).margin(egui::Margin::symmetric(6, 4));
-    ui.put(nr, te);
-    ui.painter().text(Pos2::new(nr.right() + 14.0, y + 12.0), Align2::LEFT_CENTER, "CATEGORY", mono(10.0), DIM());
-    let cr = Rect::from_min_size(Pos2::new(nr.right() + 84.0, y), Vec2::new(170.0, 24.0));
-    let te = egui::TextEdit::singleline(&mut st.save_cat).font(mono(12.0)).hint_text("Bass, Lead, Pad...").desired_width(cr.width()).margin(egui::Margin::symmetric(6, 4));
-    ui.put(cr, te);
-    if pill_tip(ui, Rect::from_min_size(Pos2::new(cr.right() + 10.0, y), Vec2::new(70.0, 24.0)), "SAVE", true, "Write the preset file into its category folder") {
-        match presets::save_user(p, &st.save_name, &st.save_cat) {
-            Ok(path) => {
-                if let Ok(mut g) = p.preset_name.lock() {
-                    *g = files::clean_name(&st.save_name);
-                }
-                st.rescan();
-                st.say(now, format!("saved {}", path.file_name().and_then(|x| x.to_str()).unwrap_or("")));
-            }
-            Err(e) => st.say(now, format!("not saved: {e}")),
-        }
-    }
-    let selr = sel.and_then(|i| st.presets.get(i)).cloned();
-    if let Some(r) = selr.as_ref().filter(|r| r.is_user()) {
-        if pill_tip(ui, Rect::from_min_size(Pos2::new(cr.right() + 88.0, y), Vec2::new(64.0, 24.0)), "DELETE", false, "Delete the selected user preset file") {
-            presets::delete_user(r);
-            st.rescan();
-            st.say(now, format!("deleted {}", r.name));
-        }
-    }
-    if let Some(r) = selr.as_ref().filter(|r| !r.is_user()) {
-        if pill_tip(ui, Rect::from_min_size(Pos2::new(cr.right() + 88.0, y), Vec2::new(64.0, 24.0)), "HIDE", false, "Factory presets are built into the plugin and cannot be deleted from disk. HIDE removes this one from the browser (RESTORE brings every hidden preset back).") {
-            let mut h = presets::load_hidden();
-            h.push(r.key());
-            presets::save_hidden(&h);
-            st.hidden_n = h.len();
-            st.rescan();
-            st.say(now, format!("hidden {}", r.name));
-        }
-    }
-    let nhid = st.hidden_n;
-    if nhid > 0 && pill_tip(ui, Rect::from_min_size(Pos2::new(cr.right() + 158.0, y), Vec2::new(104.0, 24.0)), &format!("RESTORE {nhid}"), false, "Show all hidden factory presets again") {
-        presets::save_hidden(&[]);
-        st.hidden_n = 0;
-        st.rescan();
-        st.say(now, format!("{nhid} presets restored"));
-    }
-    if pill_tip(ui, Rect::from_min_size(Pos2::new(f.right() - 340.0, y), Vec2::new(122.0, 24.0)), "EXPORT PACK", false, "Bundle all your own presets into one .nypack file (Packs folder) that you can share") {
-        match presets::export_pack("SyntiTyzer User Pack", None) {
-            Ok((path, n)) => st.say(now, format!("{n} presets exported to {}", path.display())),
-            Err(e) => st.say(now, e),
-        }
-    }
-    if pill_tip(ui, Rect::from_min_size(Pos2::new(f.right() - 470.0, y), Vec2::new(124.0, 24.0)), "IMPORT PACKS", false, "Unpack every .nypack from the Packs folder into your presets (nothing is overwritten)") {
-        match presets::import_packs() {
-            Ok(n) => {
-                st.presets = presets::list_all();
-                st.say(now, format!("{n} presets imported"));
-            }
-            Err(e) => st.say(now, e),
-        }
-    }
-    file_btn(ui, st, Rect::from_min_size(Pos2::new(f.right() - 340.0, y), Vec2::new(124.0, 24.0)), "OPEN FILE...", "Choose a .nyp preset anywhere on your computer: it is loaded and copied into your presets", "Open a SyntiTyzer preset", crate::pick::PRESETS, false, area.center());
-    if pill_tip(ui, Rect::from_min_size(Pos2::new(f.right() - 210.0, y), Vec2::new(116.0, 24.0)), "OPEN FOLDER", false, "Open the preset folder in your file manager. Drop .nyp files (or whole category folders) in there.") {
-        if let Some(d) = files::presets_dir() {
-            files::open_folder(&d);
-        }
-    }
-    if pill_tip(ui, Rect::from_min_size(Pos2::new(f.right() - 88.0, y), Vec2::new(88.0, 24.0)), "RESCAN", false, "Look for new files now") {
-        st.rescan();
-        st.say(now, "folders rescanned");
-    }
-    ui.painter().text(Pos2::new(f.left(), y + 40.0), Align2::LEFT_CENTER, "Click: load. Up / Down: step. Stars: rating (left), favorite (right).", mono(9.5), DIM());
-    if let Some(r) = selr.as_ref() {
-        let key = r.key();
-        if st.tag_for != key {
-            st.tag_for = key.clone();
-            st.tag_edit = st.meta.get(&key).map(|m| m.1.join(", ")).unwrap_or_default();
-        }
-        ui.painter().text(Pos2::new(f.left() + 560.0, y + 40.0), Align2::LEFT_CENTER, "TAGS", mono(10.0), DIM());
-        let tr = Rect::from_min_size(Pos2::new(f.left() + 600.0, y + 28.0), Vec2::new(300.0, 24.0));
-        let te = egui::TextEdit::singleline(&mut st.tag_edit).font(mono(12.0)).hint_text("bass, dark, wobble").desired_width(tr.width()).margin(egui::Margin::symmetric(6, 4));
-        ui.put(tr, te);
-        if pill_tip(ui, Rect::from_min_size(Pos2::new(tr.right() + 8.0, y + 28.0), Vec2::new(64.0, 24.0)), "SET", false, "Store these comma separated tags for the selected preset") {
-            let tags: Vec<String> = st.tag_edit.split(',').map(|x| x.trim().to_lowercase()).filter(|x| !x.is_empty()).collect();
-            let e = st.meta.entry(key).or_insert((0, vec![]));
-            e.1 = tags;
-            presets::save_meta(&st.meta);
-            st.say(now, "tags saved");
-        }
-    }
-    match act {
-        BAct::Pick(i) => {
-            if let Some(r) = st.presets.get(i).cloned() {
-                if let Err(e) = presets::load(setter, p, shared, &r) {
-                    st.say(now, e);
-                }
-                st.save_name = r.name.clone();
-                st.save_cat = r.cat.clone();
-            }
-        }
-        BAct::Fav(i) => {
-            if let Some(r) = st.presets.get(i) {
-                let k = r.key();
-                if let Some(pos) = st.favs.iter().position(|x| *x == k) {
-                    st.favs.remove(pos);
-                } else {
-                    st.favs.push(k);
-                }
-                presets::save_favs(&st.favs);
-            }
-        }
-        BAct::Rate(i, v) => {
-            if let Some(r) = st.presets.get(i) {
-                let k = r.key();
-                let e = st.meta.entry(k).or_insert((0, vec![]));
-                e.0 = v;
-                presets::save_meta(&st.meta);
-            }
-        }
-        BAct::Close => st.overlay = Overlay::None,
-        BAct::None => {}
-    }
-}
+#[path = "presetui.rs"]
+mod presetui;
+use presetui::preset_overlay;
 
 #[allow(clippy::too_many_arguments)]
 fn table_overlay(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, st: &mut Gui, area: Rect, oi: usize, now: f64) {
