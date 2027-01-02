@@ -2,20 +2,29 @@
 
 Quick visual guide. Every numbered badge in a picture is explained under it. The look is monochrome (black, white and silver-grey); every control has the same dark field style, and the header uses icon buttons: floppy disk = save preset, plug = MIDI learn, bin = clear MIDI bindings, arrows = previous / next preset, curved arrows = undo / redo.
 
-## 0. Pages
+## What is new: layout rework
 
-Like Serum, the plugin is split into pages (buttons under the header):
+- **Lower half** (OSC, MIX, FX, MATRIX): macros, envelopes, LFOs, VELO / NOTE curves and VOICING. MONO and LEGATO switch on and off independently. The anchor button locks an LFO to the song position.
+- **Bar by the keyboard**: wheels with separate bend up / down ranges, CLIP and ARP with 12 pattern keys, transpose, key, scale, swing, OSC MAPPING (key and velocity range per source), portamento (ALWAYS, SCALED, CURVE).
+- **Source outputs**: the F / M button on SUB, OSC A-C and NOISE chooses filters or main and sets the sends to FX bus 1 and 2. NOISE has its own power button.
+- **Main menu**: SOUND, EDIT, FILES, WINDOW.
+- **Preset browser**: folders, sortable columns, star and tag filters, author and description.
+- **Wavetables**: over a hundred, in categories with a preview.
+- **FX**: MAIN chain beside the two busses, chains can be saved and loaded.
+- **Linux**: drag and drop also works when the host window around the plugin accepts drops itself (floating plugin windows).
+
+## 0. Pages
 
 | Page | What is on it |
 |---|---|
-| **SOUND** | 3 oscillators, 2 filters, sub / noise, 4 envelopes |
-| **MOD** | all 8 LFOs at once |
-| **MATRIX** | all 16 modulation routes in two columns |
-| **FX** | effect rack (repeatable effects), two buses, routing |
-| **SEQ** | arpeggiator (with pattern editor) and clip sequencer |
-| **SETTINGS** | tuning, MIDI, learned CCs |
+| **OSC** | 3 oscillators, sub, noise, filters |
+| **MIX** | levels and routing |
+| **FX** | effect chains: MAIN, BUS 1, BUS 2 |
+| **MATRIX** | modulation routes |
+| **GLOBAL** | tuning, key lock, sound quality, MIDI, theme |
+| **CLIP / ARP** | opened by the buttons beside the keyboard |
 
-The mod-source chips, macros, voice settings, keyboard and wheels stay visible on every page.
+Macros, envelopes, LFOs and voicing stay under OSC, MIX, FX and MATRIX. The keyboard bar stays on every page.
 
 ## 1. Overview
 
@@ -126,20 +135,15 @@ Open the **SEQ** page, go to the CLIP SEQUENCER panel and switch **CLIP ON**. Ho
 8. Piano roll: click = add a note, drag right = longer, drag a note = move it (also up / down), right-click = delete, mouse wheel over a note = velocity (brighter = louder). A white play-head runs while the clip plays.
 9. **KEY** row = the key you hold. Range is one octave below to 11 semitones above it.
 
-## 10. Settings tab
+## 10. GLOBAL page
 
-![Settings](img/manual_settings.png)
+1. **Tuning**: A4 reference with quick buttons, fine tune, temperament and its root; the bars show the deviation in cents.
+2. **Key lock**: scale and root; the keyboard picture shows which notes pass.
+3. **Sound quality**: oscillator oversampling.
+4. **MIDI / play**: channel, velocity curve, MIDI out for arpeggiator and clip notes.
+5. **MIDI bindings**: every learned controller with an x to remove it.
 
-1. **A4 reference** from 400 to 480 Hz with quick buttons for 432 / 440 / 442 / 444, and a fine tune in cents.
-2. **Scale tuning**: Equal, Just intonation, Pythagorean, Meantone 1/4, Werckmeister III, with a **root** note. The bars show the deviation from equal temperament in cents.
-3. **KEY LOCK**: choose a scale and a root; every incoming note snaps to the nearest scale note (also feeds the arpeggiator and clips, and the STEP tuning mode of the oscillators).
-4. **MIDI channel** (0 = omni), **velocity curve**, **pitch-bend range**, glide.
-5. **MIDI OUT**: send arpeggiator and clip notes to the host.
-6. **WHEELS**: show (default) or hide the on-screen wheels and OCT / SEMI next to the keyboard. OCT / SEMI are also here, and both can be MIDI-learned.
-7. **KEYBOARD OCT / SEMI**: octave and semitone shift of incoming notes and the on-screen keys.
-8. **MIDI bindings**: every learned CC with its parameter name and an x to remove it.
-
-LFOs and envelopes can be dragged onto any knob straight from their title chips in the LFO / ENV tabs, like in Serum.
+Bend ranges, portamento, transpose and the wheels are in the keyboard bar.
 
 ## 11. Spectrum analyser
 

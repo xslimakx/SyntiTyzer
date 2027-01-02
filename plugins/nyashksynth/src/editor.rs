@@ -705,10 +705,7 @@ pub fn create(params: Arc<SynthParams>, meters: Arc<Meters>, shared: Arc<Shared>
                         let _c = CatGuard::new(K::FX);
                         let _p = PicGuard::new(PIC::FX);
                         let c = page_panel(ui, "EFFECTS", rect(14.0, 56.0, 1430.0, 336.0));
-                        let sr = fxui::fx_tab(ui, setter, p, st, c);
-                        if sr.height() > 40.0 && sr.width() > 100.0 {
-                            painter.text(sr.center(), Align2::CENTER_CENTER, "This chain is empty. Press  + ADD EFFECT  on the left.", mono(12.0), DIM());
-                        }
+                        fxui::fx_tab(ui, setter, p, st, c);
                     }
                     4 => {
                         let _c = CatGuard::new(K::SEQ);

@@ -80,6 +80,7 @@ fn bend_range_change_applies_to_held_bend() {
     e.note_on(69, 1.0);
     e.set_bend(1.0);
     e.patch.bend = 12.0;
+    e.patch.bend_down = 12.0;
     let p = render(&mut e, 4096);
     assert!(p.is_finite() && p > 0.0);
 }

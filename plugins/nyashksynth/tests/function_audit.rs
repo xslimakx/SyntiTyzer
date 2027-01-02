@@ -11,6 +11,7 @@ fn engine() -> Engine {
     let mut patch = Patch::read(&params, FS);
     patch.osc[0].pos = 0.0; // sine
     patch.bend = 12.0;
+    patch.bend_down = 12.0;
     for f in patch.fl.iter_mut() {
         f.on = false;
     }
