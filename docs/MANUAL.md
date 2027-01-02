@@ -1,260 +1,259 @@
-# SyntiTyzer manual (formerly NyashkSynth)
+# SyntiTyzer manual
 
-Quick visual guide. Every numbered badge in a picture is explained under it. The look is monochrome (black, white and silver-grey); every control has the same dark field style, and the header uses icon buttons: floppy disk = save preset, plug = MIDI learn, bin = clear MIDI bindings, arrows = previous / next preset, curved arrows = undo / redo.
+A visual guide to SyntiTyzer 1.3. SyntiTyzer was called NyashkSynth before. Red numbers in a picture are explained under it. Hover any control in the plugin to see what it does.
 
-## What is new: layout rework
+**Contents:** [Window](#1-the-window) · [Oscillators](#2-oscillators) · [Sample and granular](#3-sample-granular-multisample-spectral) · [Filters](#4-filters) · [Envelopes, LFOs, voicing](#5-envelopes-lfos-and-voicing) · [Keyboard bar](#6-the-keyboard-bar) · [Mix](#7-mix-page) · [Effects](#8-effects) · [Matrix](#9-modulation-matrix) · [Arp and clips](#10-arpeggiator-and-clips) · [Global](#11-global-page-and-themes) · [Presets](#12-main-menu-and-presets) · [MIDI](#13-midi)
 
-- **Lower half** (OSC, MIX, FX, MATRIX): macros, envelopes, LFOs, VELO / NOTE curves and VOICING. MONO and LEGATO switch on and off independently. The anchor button locks an LFO to the song position.
-- **Bar by the keyboard**: wheels with separate bend up / down ranges, CLIP and ARP with 12 pattern keys, transpose, key, scale, swing, OSC MAPPING (key and velocity range per source), portamento (ALWAYS, SCALED, CURVE).
-- **Source outputs**: the F / M button on SUB, OSC A-C and NOISE chooses filters or main and sets the sends to FX bus 1 and 2. NOISE has its own power button.
-- **Main menu**: SOUND, EDIT, FILES, WINDOW.
-- **Preset browser**: folders, sortable columns, star and tag filters, author and description.
-- **Wavetables**: over a hundred, in categories with a preview.
-- **FX**: MAIN chain beside the two busses, chains can be saved and loaded.
-- **Linux**: drag and drop also works when the host window around the plugin accepts drops itself (floating plugin windows).
-
-## 0. Pages
-
-| Page | What is on it |
-|---|---|
-| **OSC** | 3 oscillators, sub, noise, filters |
-| **MIX** | levels and routing |
-| **FX** | effect chains: MAIN, BUS 1, BUS 2 |
-| **MATRIX** | modulation routes |
-| **GLOBAL** | tuning, key lock, sound quality, MIDI, theme |
-| **CLIP / ARP** | opened by the buttons beside the keyboard |
-
-Macros, envelopes, LFOs and voicing stay under OSC, MIX, FX and MATRIX. The keyboard bar stays on every page.
-
-## 1. Overview
+## 1. The window
 
 ![Overview](img/manual_overview.png)
 
-1. **Oscillators A / B / C**: each has a mode box (**Wavetable, Sample, Granular, Multisample, Spectral**), a wavetable view, BROWSE, two warp slots, POS, WARP, WARP 2, LEVEL, PAN, OCT, SEMI, FINE, UNISON, DETUNE, BLEND, SPREAD, PHASE, RAND. `EDIT WAVE` opens the wavetable editor; the small `C` / `P` buttons copy and paste a whole oscillator.
-2. **Tuning mode**: click the small label under the SEMI knob to switch SEMI -> HARM (harmonic number) -> RATIO (frequency ratio) -> STEP (steps of the KEY LOCK scale).
-3. **Filters**: two filters (tabs **1** and **2**), `SER` toggles series / parallel. 16 types plus **Custom (points)**: drag up to 8 EQ-style points on the graph. `ROUTE` picks which sources feed the selected filter.
-4. **MIDI LEARN** (plug icon): switch it on, click any knob, then move a knob/fader on your MIDI keyboard. The knob shows `CCn`. Right-click a bound knob to unbind, the bin icon removes all bindings. Bindings are saved with the project.
-5. **Presets**: browse (`<` `>` or the list), save (floppy icon), HIDE factory presets, DELETE your own, export and import packs. 150 factory presets in 11 categories.
-6. **TOOLS** (under SUB / NOISE): INIT, RANDOM (a whole new patch), COPY and **HYBRID** (mix the current sound with another preset).
-7. **Mod sources**: drag a chip onto any knob; drag vertically on the knob to set the depth. Right-click the modulation ring to remove it. Besides envelopes, LFOs, macros, velocity, key, wheel, aftertouch and random there are `OSC A/B/C`, `FILT 1/2` (outputs) and `LANE` (clip automation).
-8. **8 macros**: assign them like any other source.
-9. **Master**: drag, or double-click and type a dB value.
+1. **Pages**: OSC, MIX, FX, MATRIX, GLOBAL.
+2. **Main menu** (☰), previous / next preset, preset name (opens the browser) and save.
+3. **Oscillators** A, B, C, with SUB and NOISE on the left.
+4. **F / M**: where this source goes (filters or main, and FX busses).
+5. **Filters** 1 and 2.
+6. **Macros and sources**: drag one onto a knob.
+7. **Envelopes** 1-4.
+8. **LFOs** 1-8.
+9. **VELO / NOTE curves** and **voicing**.
+10. **CLIP and ARP**, with 12 pattern keys each.
+11. **Transpose, key, scale, swing, OSC MAPPING**.
+12. **Portamento**.
 
-The OCT / SEMI spinners and the pitch / mod wheels sit left of the keyboard, as in Serum. They transpose both MIDI input and the on-screen keys. The pitch wheel springs back, the mod wheel stays where you leave it; both follow your hardware wheels. If you do not need them, switch them off with `WHEELS` in SETTINGS and the keyboard gets the full width. **OCT and SEMI can be MIDI-learned**: switch on MIDI LEARN, click the spinner, then press the transpose button / move the control on your keyboard (a bound spinner shows a `CC` tag; right-click it in learn mode to unbind).
+The header also has MIDI learn, clear bindings, undo / redo, **MASTER** and **LIM** (the output limiter).
 
-## 2. Effects
+Macros, envelopes, LFOs and voicing stay on screen on OSC, MIX, FX and MATRIX. The keyboard bar stays on every page.
 
-![FX](img/manual_fx.png)
+**Knobs:** drag to turn, Shift+drag for fine steps, double-click for the default, right-click for the list of modulation sources. Ctrl+Z / Ctrl+Y undo and redo.
 
-1. **Chain slot**: click to edit, drag onto another slot to reorder. Twelve effects: Hyper, Dist, Flanger, Phaser, Chorus, Delay, Comp, Reverb, EQ, Filter, Bode (frequency shifter), Utility (gain, pan, width, mono, invert).
-2. **Dot** = on/off.
-3. **BUS 1 / BUS 2**: two identical chains, so you can use an effect twice. Drag a mod-source chip onto an effect knob while the bus tab is open: the route targets that bus.
-4. **Routing**: Bus 1 > Bus 2 (series), parallel, split low/high, split low/mid/high, split mid/side.
-5. **BUS 2** sets the level of the second bus.
-6. **Signal flow**: the order of the selected bus and a text line for the routing.
-7. **Output spectrum** (live).
+## 2. Oscillators
 
-The reverb has algorithms Plate, Vintage, Nitrous, Basin and **Convolve** (press LOAD IR and pick a `.wav` impulse response). Distortion has an Overdrive type and a DC BIAS knob; Delay has an HQ switch.
+Each oscillator has **OCT, SEM, FIN** and a tuning **MODE**, a wavetable view, two warp slots, **UNISON, DETUNE, BLEND, PAN, WT POS, WARP 1, WARP 2, LEVEL**. The header has the mode box, **F / M**, and **C / P** to copy and paste the whole oscillator.
 
-## 3. LFOs
+**Tuning mode:** click the MODE box: SEMI → HARM (harmonic number) → RATIO (frequency ratio) → STEP (steps of the KEY LOCK scale).
 
-![LFO](img/manual_lfo.png)
+### Wavetables
 
-1. Switch between LFO 1-4 and LFO 5-8.
-2. Shapes include **Lorenz** and **Rössler** chaos, drawable curve, random and more.
-3. SYNC (tempo), TRIG (restart on note), 1-SHOT.
-4. Rate goes up to 1000 Hz; RISE, SMOOTH, DELAY and PHASE shape the output.
+![Wavetable menu](img/manual_tables.png)
 
-## 4. Playing with a MIDI keyboard
+Click the table name. Over a hundred tables are grouped in categories (Analog, PWM, Sync, FM, PD, Digital, Harmonic, Spectral, Vocal, Metallic, Organ). Point at a name to see the wave before you choose it. **Browse all...** opens the full browser with your own tables; `<` and `>` step through them.
 
-* Notes, velocity, pitch bend, mod wheel, aftertouch and sustain pedal are handled.
-* OCT / SEMI shift incoming notes; notes already held are released correctly when you change the shift.
-* MIDI learn works for every parameter: oscillator, filter, envelope, LFO, FX and macro knobs.
+### Warp
 
-## 5. Modulation matrix
+![Warp menu](img/manual_warp.png)
 
-![Matrix](img/manual_matrix.png)
+Warps are grouped: Sync, Bend, Shape, Distortion, Self, FM, AM, RM. FM, AM and RM entries name their source (`FM (B)`, `FM (Sub)`, `FM (Noise)` and so on). An oscillator cannot modulate itself. Each of the two slots keeps its own source.
 
-1. **Row number**: click to bypass a route (it turns off); the route keeps its settings.
-2. **Source**: 33 sources, including oscillator outputs, filter outputs and the clip LANE.
-3. **Destination**: every knob, both FX buses (`FX2 ...` entries are bus 2) and the point filter (`Filter 1 Points Gain`, `Filter 1 Points Q`, ...).
-4. **Amount** (bipolar) and a **curve** slider next to it.
-5. **UNI**: make a bipolar source unipolar (0..1). The **SCALED BY** box multiplies the route by a second source.
-6. `^` `v` move the row up / down, `x` clears it.
-7. The source chips at the bottom are the quick way to add a route: drag one onto a knob and the route appears here by itself.
+If FM or sync sounds grainy on high notes, raise **GLOBAL → SOUND QUALITY → OSC OVERSAMPLING**. Each step doubles the oscillator CPU cost.
 
-## 6. Sample oscillator
+### Unison
+
+![Unison popup](img/manual_unison.png)
+
+Drag the **UNISON** box to set the number of voices (up to 16). The **gear** opens the rest: mode (Linear, Super, Random, Stack, Exp, Inv), **WIDTH**, **PHASE** and **RAND**.
+
+### Wavetable editor
+
+![Wavetable editor](img/manual_edit.png)
+
+Press **EDIT** on an oscillator.
+
+* **Frame strip** (top): click a frame, drag to select a range, Shift+click to extend, ← / → to walk through frames.
+* **APPLY TO**: one frame, the selection or all frames. The process buttons (NORM, REVERSE, LOWPASS, FOLD, SMOOTH, RANDOM, shapes, formula) act on those frames.
+* **STRENGTH / SOFT EDGES**: how much each frame of the range changes.
+* **Drawing on a range** changes that part of the wave on every selected frame. **VARY** gives each frame a different amount, **DRIFT** slides the part along.
+* **MORPH** fills the range between its first and last frame.
+* **Harmonics** (bottom): loudness and phase of each partial.
+* **SAVE TO LIBRARY** writes a `.wav` into `Tables/My Waves`. Custom tables are also stored inside presets and projects.
+
+### SUB and NOISE
+
+SUB has a shape, octave, level and pan. NOISE has its own **power button**, a noise type or your own file (**FILES...**), level, pan and pitch.
+
+### Where a source goes
+
+![Output popup](img/manual_output.png)
+
+The **F / M** button is on SUB, OSC A-C and NOISE.
+
+* **FILTER**: through the filters. The knob balances between filter 1 and filter 2.
+* **MAIN**: past the filters.
+* **BUS 1 / BUS 2**: extra sends straight into the FX busses.
+
+## 3. Sample, granular, multisample, spectral
+
+Choose the mode in the box at the top of an oscillator.
+
+### Sample
 
 ![Sample oscillator](img/manual_sample.png)
 
-Choose **Sample** in the mode box of an oscillator (next to ON).
+* **LOAD SAMPLE**, or drop an audio file on the oscillator. The first 20 seconds are used. While you drag a file over the window, each oscillator shows **WAVETABLE**, **SAMPLE** and **GRANULAR** targets.
+* **START / END** set the played part (both can be modulated). One-shot, loop or ping-pong; **XFADE** smooths the loop seam; **L.START / L.END** set the loop inside START..END.
+* **Slices**: by transients (SENS) or into 4 / 8 / 16 / 32 parts. Middle C plays slice 1, each key above it the next one.
+* **ROOT** sets the note the sample was recorded at.
 
-1. Drag the start / end markers on the waveform, or use the **START / END** knobs (both can be modulated, so you can scan through a sample).
-2. **LOAD SAMPLE** opens the sample browser (your `Noises` folder); you can also drop an audio file on the oscillator (WAV, FLAC, MP3, OGG Vorbis, AIFF, M4A / AAC / ALAC, CAF, MKA; Opus is not supported). The first 20 seconds are used. While you drag a file over the window, every oscillator shows three targets: **WAVETABLE**, **SAMPLE** and **GRANULAR**.
-3. **One-shot / Loop / Ping-pong**; **XFADE** crossfades the loop seam. **L.START / L.END** set the loop points inside START..END, so the attack plays once and only the middle repeats. Drag them in the lower half of the waveform; the matrix can modulate them.
-   **Slices**: choose *Transients* (SENS sets how many) or 4 / 8 / 16 / 32 equal parts. Middle C plays slice 1, each key above the next one, at the recorded pitch (ROOT, OCT, SEMI and FINE still apply).
-4. **ROOT** shifts the pitch the sample was recorded at. A sample plays at its original speed on middle C, follows the keyboard, OCT / SEMI / FINE and unison.
-5. Sample oscillators go through the same filters, envelopes and FX as wavetable ones.
+### Granular
 
-## 7. Granular oscillator
+![Granular oscillator](img/manual_granular.png)
 
-![Granular](img/manual_granular.png)
+* **POS** where grains start, **SPRAY** random spread, **SIZE** grain length, **DENSITY** grains per second.
+* **SCAN** moves the position by itself (1x = speed of the recording, negative = backwards, 0 = still).
+* **PITCH**, **P.RAND** (random pitch per grain), **REVERSE** (share of reversed grains).
+* **JITTER** uneven timing, **WIDTH** stereo scatter, **WINDOW** and **SKEW** grain shape.
+* The waveform shows where grains are reading while a note plays.
 
-Choose **Granular** in the mode box. The oscillator plays a cloud of short grains read from a loaded sample.
+### Multisample and spectral
 
-* **POS** where in the sample the grains start; modulate it with an LFO or envelope to scan through the sample. The marker on the waveform shows it (drag it), the shaded band is the **SPRAY** range.
-* **SIZE** grain length (5-500 ms), **DENSITY** grains per second (up to 256), **SPRAY** random spread of the grain positions.
-* **SCAN** moves the position by itself, starting at POS on every note: 1x is the speed of the recording, negative goes backwards, 0 keeps it still.
-* **PITCH** transposes the grains, **P.RAND** gives every grain its own random pitch, **REVERSE** is the share of grains played backwards.
-* **JITTER** makes the timing uneven (less buzz), **WIDTH** scatters the grains in stereo.
-* **WINDOW** and **SKEW** shape the grain envelope: 100% is a soft bell, lower values flatten the top; SKEW moves the peak towards the start or the end.
-* **UNISON** and **DETUNE** work on grains too: the unison voices share the cloud.
-* The matrix can modulate SCAN, SPRAY, PITCH, P.RAND, WINDOW, SKEW and WIDTH (drag a source onto the knob). Macros can be modulated as well.
-* While a note sounds, the waveform shows the grains where they are reading.
-* Grains play at the key pitch (ROOT shifts it). Overall level is kept steady when you raise density.
+* **Multisample**: LOAD SFZ picks an `.sfz` file. Key ranges and velocity layers are supported, up to 48 regions. Click a bar in the display to edit a region.
+* **Spectral**: 64 additive partials per frame. **POS, TILT, SHIFT, EVEN/ODD**. Unison is off in this mode.
 
-## 8. Arpeggiator pattern editor
+## 4. Filters
+
+Two filters (tabs **1** and **2**), in series or parallel (**SER**). **ROUTE** picks which sources feed the selected filter.
+
+![Point filter](img/filter_points.png)
+
+The **Points** type is an EQ-style filter you draw: click to add a point (up to 8), drag to move it, mouse wheel for width, double-click to delete.
+
+## 5. Envelopes, LFOs and voicing
+
+**Envelopes:** ENV 1 is the volume of every note. Drag the dots to bend the slopes. **INV.LEGATO** restarts that envelope on every note even in Legato.
+
+**LFOs:**
+
+![Chaos LFO](img/manual_lfo.png)
+
+* Pick a shape. **Custom** lets you draw; **GRID** draws in steps and **SHAPES** inserts a ready-made curve. **Lorenz** and **Rössler** are live chaos that never repeats.
+* **Anchor (HOST)**: the LFO follows the song position, so the song sounds the same wherever you start playback. While playing it overrides TRIG.
+* **BPM / HZ** chooses note lengths or Hertz. **3** = triplet, **.** = dotted.
+* **TRIG** restarts the LFO on each note, **1-SHOT** plays one cycle.
+* **RISE** fades in, **DELAY** waits, **SMOOTH** rounds, **PHASE** sets the start.
+
+**VELO / NOTE:** bend how velocity and note pitch act as modulation sources.
+
+**Voicing:**
+
+* **MONO**: one voice. **LEGATO**: tied notes do not restart the envelopes. Each switches on and off separately.
+* **POLY**: the largest number of notes. The box under it shows how many are playing.
+
+## 6. The keyboard bar
+
+* **Wheels** with separate **bend up** and **bend down** ranges (double-click "down" = same as up).
+* **CLIP / ARP**: the power button switches it on, the name opens its editor, each of the 12 keys below is one pattern.
+* **TRANSPOSE** and **OCT** shift MIDI input and the on-screen keys. **KEY / SCALE** snap notes to a scale. **SWING** applies to arp and clip.
+* **PORTA**: glide time. **ALWAYS** = glide on every note (off = only on overlapping notes). **SCALED** = time per octave. **CURVE** = glide shape.
+
+### OSC MAPPING
+
+![OSC mapping](img/manual_mapping.png)
+
+Choose which keys (**KEY**) and velocities (**VEL**) play SUB, OSC A-C, NOISE and ARP. Drag an end of a bar to resize it, the middle to move it, double-click for the full range. **FOLD** moves notes from outside the key range into it by octaves instead of muting them.
+
+## 7. Mix page
+
+![Mix](img/manual_mix.png)
+
+Level, pan and filter routing of every source, both filters, the BUS 2 level, master level and **BASS MONO** (mono below the chosen frequency).
+
+## 8. Effects
+
+![FX](img/manual_fx.png)
+
+1. **MAIN, BUS 1, BUS 2**: three separate chains. BUS 1 and 2 are joined as set by routing, then everything goes through MAIN.
+2. **Routing**: series, parallel, low/high split, low/mid/high split, mid/side.
+3. **Chain**: drag a row to change the order, the dot switches it on or off, `x` removes it.
+4. **Effect cards**: the whole chain is visible, one card per effect. **RESET, DUPLICATE, x** are on each card.
+5. **Live graph** of the effect.
+6. **+ ADD EFFECT** (grouped by kind), **SAVE CHAIN** and **LOAD CHAIN**.
+
+Effects: Hyper, Dist, Flanger, Phaser, Chorus, Delay, Comp, Reverb, EQ, Filter, Bode, Utility. A bus holds up to 10, and the same effect can be used more than once.
+
+* **Convolve reverb**: choose it as the reverb type and load an impulse response.
+* **Bode** frequency shifter: Shift (every partial moves by the same Hz), Ring mod, Spread (left up, right down), with its own LFO and feedback.
+
+## 9. Modulation matrix
+
+![Matrix](img/manual_matrix.png)
+
+1. **Row number**: click to bypass the route.
+2. **Source**: envelopes, LFOs, macros, velocity, note, wheel, bend, aftertouch, random, oscillator and filter outputs, clip lane.
+3. **Destination**.
+4. **Amount** and **curve**.
+5. **UNI** makes a source one-directional; **SCALED BY** multiplies it by a second source. `^` `v` `x` move or clear the row.
+6. **Quick way:** drag a source chip onto a knob; the route appears here.
+
+On a knob, every source has its own ring. Drag the ring (or Ctrl+drag the knob) to set its amount. Right-click the knob for the list of its sources.
+
+## 10. Arpeggiator and clips
+
+Open them with the **ARP** or **CLIP** button beside the keyboard.
+
+### Arpeggiator
 
 ![Arp pattern](img/manual_arp.png)
 
-Set **MODE = Pattern** in the ARPEGGIATOR panel of the SEQ page. 16 steps, each with on / rest, velocity, which held note it plays (1 = lowest, wraps round the chord) and a transposition in semitones. Right-click a step number to end the pattern there. The pattern is saved with presets and projects.
+Seven play orders and a **Pattern** mode: 16 steps, each with on / rest, velocity, which held note it plays and a transposition. Right-click a step number to end the pattern there. There are 12 pattern banks.
 
-## 9. Clip sequencer
+### Clip sequencer
 
 ![Clip sequencer](img/manual_clip.png)
 
-Open the **SEQ** page, go to the CLIP SEQUENCER panel and switch **CLIP ON**. Hold a key: the selected clip plays and loops, transposed from the key you hold (the **KEY** row of the piano roll is that key). Releasing the key stops it.
+Switch it on and hold a key: the clip loops, transposed from that key. CLIP replaces the arpeggiator while it is on.
 
-1. **CLIP ON** replaces the arpeggiator while it is on.
-2. **12 clip slots**; a dot marks slots that contain notes. Clips are saved with the preset.
-3. **BARS** (1-4) and **STEP** (grid size, 1/16 by default).
-4. **SWING** delays every second step.
-5. **CAPTURE**: play something on your keyboard, press CAPTURE and the notes become the clip (the first note you played is step 1 and the held key).
-6. **SYNC**: start the clip on the host bar instead of at the moment you press a key.
-7. **LANE**: one automation value per step (-100..+100). Drag up / down on a step, right-click resets. Use the **LANE** chip as a modulation source.
-8. Piano roll: click = add a note, drag right = longer, drag a note = move it (also up / down), right-click = delete, mouse wheel over a note = velocity (brighter = louder). A white play-head runs while the clip plays.
-9. **KEY** row = the key you hold. Range is one octave below to 11 semitones above it.
+* Click = add a note, drag right = longer, drag = move, right-click = delete, wheel over a note = velocity.
+* **12 slots**, **BARS** 1-4, **STEP** grid, **SWING**.
+* **CAPTURE** turns what you just played into the clip. **SYNC** starts it on the host bar.
+* **LANE**: one automation value per step. Use the LANE chip as a modulation source.
 
-## 10. GLOBAL page
+**MIDI OUT** (GLOBAL → MIDI / PLAY) sends arp and clip notes to your host.
 
-1. **Tuning**: A4 reference with quick buttons, fine tune, temperament and its root; the bars show the deviation in cents.
-2. **Key lock**: scale and root; the keyboard picture shows which notes pass.
-3. **Sound quality**: oscillator oversampling.
-4. **MIDI / play**: channel, velocity curve, MIDI out for arpeggiator and clip notes.
-5. **MIDI bindings**: every learned controller with an x to remove it.
+## 11. Global page and themes
 
-Bend ranges, portamento, transpose and the wheels are in the keyboard bar.
+![Global](img/manual_settings.png)
 
-## 11. Spectrum analyser
+* **Tuning**: A4, fine tune, temperament and root.
+* **Key lock**: scale and root, shown on a keyboard.
+* **Sound quality**: oscillator oversampling.
+* **MIDI / play**: channel, velocity curve, MIDI out.
+* **MIDI bindings**: learned controllers, each with `x`.
 
-![FX page with spectrum](img/manual_fx.png)
+**THEME & LAYOUT**: colours, roundness, panel opacity and pictures for the window or any module. Save a theme as one `.theme` file and share it.
 
-The FX page shows a live output spectrum (20 Hz - 20 kHz, log scale). A dim copy of the same spectrum also runs behind the filter graph, so you can see what you are cutting.
+![Theme with a picture](img/themes.png)
 
-## 12. Preset browser
+**Move modules** (main menu → WINDOW): drag one module of the OSC page onto another to swap them.
+
+## 12. Main menu and presets
+
+![Main menu](img/manual_menu.png)
+
+* **SOUND**: new sound, open a file, back to the saved version, use the current sound as the start sound, random, mix with another preset.
+* **EDIT**: reset LFOs, remove all routes, copy one oscillator to another.
+* **FILES**: presets folder, rescan, import / export packs, save / load the MIDI map.
+* **WINDOW**: theme, move modules, manual, updates.
 
 ![Preset browser](img/manual_presets.png)
 
-1. **Stars** on the left of a row rate a preset (click the same star again to clear it).
-2. **Favorite** star on the right.
-3. Left list: all, favorites, "4+ stars", one entry per category and one per tag. Select a preset, type comma separated tags in the TAGS box and press SET.
-4. **Search** also matches tags.
-5. **HIDE** removes a factory preset from the list (they are built into the plugin and cannot be deleted); **DELETE** appears for your own presets; **RESTORE** brings hidden ones back.
-6. **EXPORT PACK / IMPORT PACKS**: share your presets as one `.nypack` file.
+* Folders on the left, columns you can sort (name, location, category, date, rating), star and tag filters, search, favourites.
+* On the right: name, author, category, description and tags, then **SAVE**.
+* **HIDE** removes a factory preset from the list and **RESTORE** brings hidden ones back. **DELETE** is for your own presets.
 
-Ratings and tags live in `meta.txt` next to your presets, so they are not lost when presets are re-installed.
-
-## 13. Undo / redo
-
-The undo and redo arrows (header, or Ctrl+Z / Ctrl+Y) step through your parameter changes, including preset loads. Wavetable-editor edits have their own undo inside the editor.
-
-## 14. Feature status compared to Serum 2
-
-| Area | Status |
-|---|---|
-| 3 oscillators: wavetable, sample, granular, **multisample (SFZ)**, **spectral** | done |
-| Dual warp, unison, sub, noise, tuning modes Semi / Harm / Ratio / Step | done |
-| 2 filters, series/parallel, custom point filter | done |
-| 8 LFOs (grid, shapes, Lorenz/Rössler), 4 envelopes, 8 macros | done |
-| 2 FX buses, Bode, Utility, split routing (L/H and L/M/H, M/S), Convolve reverb | done |
-| 33 modulation sources (incl. oscillator and filter outputs, clip lane) | done |
-| FX bus 1 / bus 2 and point-filter modulation destinations | done |
-| MIDI learn, transpose, wheels, key lock | done |
-| Arp pattern editor with 12 banks, clip sequencer (swing, sync, capture, lane) | done |
-| MIDI out of arp / clip notes | done |
-| Region mapping editor with velocity layers | done |
-| Preset browser: stars, tags, favorites, packs, HYBRID | done |
-| Undo / redo, spectrum analyser, settings (tuning, MIDI channel, velocity curve) | done |
-| Not done | per-region loop points in Multisample, SFZ round-robin / release samples, per-point modulation of individual filter points |
-
-## What is new in 1.0.2
-
-### Sequencing, keys and matrix
-
-- **Arp BANK 1-12** (SEQ page, Pattern mode): twelve pattern slots; click a number to edit another pattern. A dot marks an edited slot.
-- **Clip SWING** slider next to the clip STEP selector.
-- **KEY LOCK** (SETTINGS page): choose a scale and root; played notes snap to the nearest scale note.
-- **Matrix rows**: click the row number to bypass the row, `^` / `v` move it up or down, `x` clears it.
-- **COPY / PASTE** buttons in each oscillator header.
-
-### Reverb and tuning modes
-
-- **Convolve reverb** (FX page, REVERB, ALGORITHM = Convolve): press LOAD IR and pick a .wav. SIZE shortens the tail, MIX sets the wet level, LOW/HIGH CUT shape it.
-- **Tuning modes**: click the label under the SEMI knob of an oscillator: SEMI -> HARM (harmonic number) -> RATIO (frequency ratio).
-
-### Oscillators, clips and packs
-
-- **Multisample oscillator** (`.sfz`): choose *Multisample* in the mode box, press LOAD SFZ and pick an `.sfz` file from the Noises folder. Every key plays the recording whose key range contains it (`lokey`, `hikey`, `key`, `pitch_keycenter`). Up to 48 regions.
-- **Spectral oscillator**: 64 additive partials per wavetable frame. Knobs: POS (frame), TILT (bright/dark), SHIFT (move all partials), EVEN/ODD (balance of even and odd harmonics). Unison is off in this mode.
-- **Clip SYNC**: the clip starts on the host bar instead of when you press the key. **CAPTURE** turns the notes you just played into the selected clip. A white play-head runs over the piano roll.
-- **Preset packs**: `EXPORT PACK` writes all your presets into one `.nypack` file (Packs folder), `IMPORT PACKS` unpacks every pack found there.
-
-### LFO grid, HYBRID and FX flow
-
-- **LFO grid and shapes**: in *Custom* LFO mode the GRID pill snaps the drawn curve to a grid and SHAPES inserts a preset curve (sine, triangle, saw, square, stairs, bounce, exp decay, random steps).
-- **HYBRID**: press it in the TOOLS strip, pick another preset and the sound is mixed from both presets (every oscillator, filter, LFO, matrix row and effect comes from one or the other, by chance).
-- **FX rack** (FX page): the left list is the chain of the selected bus. `+ ADD EFFECT` adds any effect, **as many times as you want**; drag a row to reorder, click the dot to switch it on / off, `x` removes it, DUPLICATE copies an effect with its settings. Right of the list are the knobs and a live graph of the selected effect.
-
-### Modulation, MIDI out and fixes
-
-- **New modulation sources**: `OSC A`, `OSC B`, `OSC C` (oscillator output, for cross-modulation), `FILT 1`, `FILT 2` (filter output) and `LANE` (the automation lane of the active clip).
-- **Clip automation lane**: under the piano roll, one value per step (-100 to +100). Drag up / down on a step to set it, right-click resets. Drag the LANE chip onto any knob.
-- **Multisample velocity layers** (`lovel` / `hivel`) and a **region map editor**: click a bar in the Multisample display, then edit its key range, root note and velocity range on the right. Changes are heard at once and saved with the preset.
-- **Step tuning**: click the label under the SEMI knob until it reads STEP. The knob then moves the oscillator by steps of the KEY LOCK scale (+2 in C major = E).
-- **New modulation destinations**: all twelve FX knobs of **bus 2** (drag a chip onto a knob while the BUS 2 tab is open) and the **gain** and **Q** of the point filter (matrix only: `Filter 1 Points Gain` and so on).
-- **MIDI OUT** (SETTINGS > MIDI / PLAY): sends the notes made by the arpeggiator and the clip sequencer to your host.
-- **DC blocker** (5 Hz) in the engine: pulse waves and distortion no longer leave an offset; fixes a rare blow-up of the *Wind* noise after switching the noise type while playing.
-- **Factory presets**: HIDE / RESTORE buttons in the preset browser.
-
-## Where are the presets, and can I delete them?
-
-| What | Where | Delete? |
+| What | Where | Can be deleted |
 |---|---|---|
-| 150 factory presets | built into the plugin (not files) | no, but **HIDE** removes one from the browser and **RESTORE n** brings them all back (the list of hidden ones is `hidden.txt` in the data folder) |
-| Your presets | `~/.config/SyntiTyzer/Presets/<Category>/<Name>.nyp` (Windows `%APPDATA%\SyntiTyzer\Presets`) | yes, **DELETE** in the browser or delete the file |
-| Packs | `.../SyntiTyzer/Packs/*.nypack` | yes, plain files |
-| Tables, noises, `.sfz` | `.../SyntiTyzer/Tables`, `.../Noises` | yes, plain files |
+| 150 factory presets | inside the plugin | no, only hidden |
+| Your presets | `Presets/<Category>/<Name>.nyp` | yes |
+| Packs | `Packs/*.nypack` | yes |
+| FX chains | `Racks/` | yes |
+| Wavetables, noises, `.sfz` | `Tables/`, `Noises/` | yes |
 
+The folders are in `~/.config/SyntiTyzer` (Linux), `%APPDATA%\SyntiTyzer` (Windows) or `~/Library/Application Support/SyntiTyzer` (macOS).
 
-## What is new in 1.0.4
+**Drag and drop:** an audio file onto an oscillator or SUB / NOISE, a `.nyp` preset or a `.theme` file anywhere, a PNG / JPG onto a module as its picture. It works when the host passes file drops to the plugin.
 
-### FM source and sound quality
-The warp list of every oscillator contains the source right in the entry, like Serum: `FM (B)`, `FM (C)`, `FM (Sub)`, `FM (Noise)` (and the same for AM and RM). An oscillator can not modulate itself, so its own letter is missing from its list. Each of the two warp slots keeps its own source, so FM from B and AM from C work together. Presets made earlier keep the source they had (Auto = A is modulated by B, B by A, C by B). **Settings -> SOUND QUALITY -> OSC OVERSAMPLING** sets how much the oscillators are oversampled (Auto / x1 / x2 / x4 / x8). Raise it when FM or sync still sounds grainy at high notes; every step doubles the oscillator cost.
+## 13. MIDI
 
-### Chaos LFOs
-Lorenz and Rössler are calculated live, so they never loop. The LFO page shows the attractor (grey) with the path of the last moments and the current position as a circle. With `TRIG` on, every voice has its own trajectory (they drift apart like real chaos); with `TRIG` off all notes share one. RATE is the number of loops per second.
-
-### Modulation rings
-Every source on a knob has its own ring (up to four are drawn). Drag a ring to change that source's amount (Shift = fine). **Right-click** a modulated knob: one row per source with its amount, `BI` (bipolar / unipolar) and `x` to remove just that source.
-
-### Bode frequency shifter
-Modes: **Shift** (all partials move by the same number of Hz, so harmonic sounds turn inharmonic), **Ring mod** (both side bands) and **Spread** (left channel up, right channel down: instant stereo width). `SHIFT` is +-5 kHz, `FINE` +-50 Hz, `LFO RATE / LFO DEPTH` sweep the shift, `FEEDBACK` feeds the shifted signal back through `TONE` for endless rising / falling spirals.
-
-### New look and handling
-- Monochrome silver design: one dark style for every list, field and button, flat light buttons for "on", animated hover.
-- Icon buttons in the header; envelopes sit in four separate cards; the unison MODE box and the master value box match the knob value boxes.
-- Noise is off by default (type **None**); older presets that used noise keep their white noise.
-- **Mono** mode restarts the sound when you go back to a key that is still held (Legato just changes the pitch).
-
-### 75 new factory presets
-Leads, pads, keys, plucks, arps, bells, synth chords and FX / textures (150 presets in total), mostly mid and high register and with a wide choice of effects (phaser, flanger, chorus, Hyper, distortion types, synced delay, reverb), warps (Sync, Pinch, Mirror, Ripple, Twist, FM / AM / RM with a chosen source) and LFO modulation.
+* Notes, velocity, pitch bend, mod wheel, aftertouch and sustain pedal.
+* **MIDI learn**: switch it on in the header, click a knob, move a control on your keyboard. Right-click a bound knob to unbind.
+* The transpose boxes can be learned too.

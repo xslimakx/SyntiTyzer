@@ -698,7 +698,7 @@ pub fn create(params: Arc<SynthParams>, meters: Arc<Meters>, shared: Arc<Shared>
                     2 => {
                         let _c = CatGuard::new(K::MATRIX);
                         let _p = PicGuard::new(PIC::MATRIX);
-                        let c = page_panel(ui, "MODULATION MATRIX  (all routes. Add one here, or drag a chip from the bottom strip onto a knob on SOUND / FX / SETTINGS)", rect(14.0, 56.0, 1430.0, 336.0));
+                        let c = page_panel(ui, "MODULATION MATRIX  (all routes. Add one here, or drag a chip from the MACROS column onto any knob)", rect(14.0, 56.0, 1430.0, 336.0));
                         matrix_tab(ui, setter, p, &meters, st, c);
                     }
                     3 => {
@@ -3447,7 +3447,7 @@ fn clip_tab(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, meters: &Meters,
                 ui.painter().rect_filled(rr, CornerRadius::ZERO, WHITE());
             }
         }
-        let lresp = ui.interact(lr, egui::Id::new("clip_lane"), Sense::click_and_drag()).on_hover_text("Automation lane: drag up/down on a step to set a value. Right-click a step resets it.\nDrag the LANE chip (bottom strip) onto any knob to send it to any knob. Plays together with the clip.");
+        let lresp = ui.interact(lr, egui::Id::new("clip_lane"), Sense::click_and_drag()).on_hover_text("Automation lane: drag up/down on a step to set a value. Right-click a step resets it.\nDrag the LANE chip (under the macros) onto any knob. Plays together with the clip.");
         if let Some(pt) = lresp.interact_pointer_pos() {
             let k = ((pt.x - gx) / cw).floor() as i32;
             if k >= 0 && (k as usize) < steps {

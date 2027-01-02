@@ -17,7 +17,7 @@ SyntiTyzer (formerly NyashkSynth) is a Serum-style wavetable synthesizer VST3 pl
 
 ## 🎹 SyntiTyzer: wavetable synthesizer
 
-A Serum-style wavetable synthesizer with a black / grey / white design where every module type has its own colour, **themes you can make and share (pictures included)**, movable modules, 3D wavetable views and a tabbed modulation section. Projects made with NyashkSynth open with SyntiTyzer.
+A Serum-style wavetable synthesizer with a black / grey / white design where every module type has its own colour, **themes you can make and share (pictures included)**, movable modules, 3D wavetable views and envelopes, LFOs and voicing always on screen. Projects made with NyashkSynth open with SyntiTyzer.
 
 <p align="center"><img src="docs/img/nyashksynth.png" alt="SyntiTyzer" width="820"></p>
 <p align="center"><img src="docs/img/nyashksynth_edit.png" alt="SyntiTyzer wavetable editor" width="820"></p>
@@ -26,19 +26,19 @@ A Serum-style wavetable synthesizer with a black / grey / white design where eve
 
 | | |
 |---|---|
-| **Oscillators** | 3 oscillators (A/B/C), each **wavetable**, **sample** (start / end / loop / ping-pong), **granular**, **multisample** (load an `.sfz` with key ranges, root keys and velocity layers; edit the region map in the UI) or **spectral** (64 additive partials per frame with tilt, shift and even/odd), with a built-in table library, tuning in **Semi / Harmonic / Ratio / Step** (scale steps), **warp ×2 per oscillator (22 modes)**, unison (up to 16 voices, 4 modes), sub oscillator and noise (with sample loading) |
+| **Oscillators** | 3 oscillators (A/B/C), each **wavetable**, **sample** (start / end / loop / ping-pong), **granular**, **multisample** (load an `.sfz` with key ranges, root keys and velocity layers; edit the region map in the UI) or **spectral** (64 additive partials per frame with tilt, shift and even/odd), with over a hundred built-in tables in categories with preview, tuning in **Semi / Harmonic / Ratio / Step** (scale steps), **warp ×2 per oscillator (22 modes)**, unison (up to 16 voices, 4 modes), sub oscillator and noise (with sample loading) |
 | **Wavetable editor** | Draw, edit harmonics (amp/phase), formula generator (`sin(x*tau)*…`), spectral and time ops, **multi-frame editing** (select a range of frames and draw/process them together, with strength, fade, soft edges, vary and drift), frame morphing, undo/redo, import and export of `.wav` tables |
 | **Filter** | **two filters** (series or parallel) with 21 types (LP/HP/Band/Notch 6-24 dB, Ladder, LP 18, Acid, MS-20, shelves, combs incl. Comb Dist, phaser, formant) plus **Custom (points)**: up to 8 draggable EQ-style points (bell, shelves, HP/LP, notch, band) placed right on the response graph; routing per source |
 | **Envelopes / LFOs** | 4 envelopes with bendable slopes and invert-legato, 8 LFOs (12 shapes incl. **real-time Lorenz / Rössler chaos with a live attractor view**, drawable curve, delay, one-shot, tempo sync) |
-| **Mod matrix** | 16 slots, drag any of **33 sources** (4 envelopes, 8 LFOs, 8 macros, velocity, key, wheel, aftertouch, random, **oscillator A/B/C outputs, filter 1/2 outputs, clip automation lane**) onto any knob; per-slot curve / uni / aux source, row bypass and reorder; **FX bus 1 and bus 2 parameters and the point-filter gain / Q are modulatable** |
+| **Mod matrix** | 16 slots, drag any of **33 sources** (4 envelopes, 8 LFOs, 8 macros, velocity, key, wheel, aftertouch, random, **oscillator A/B/C outputs, filter 1/2 outputs, clip automation lane**) onto any knob; per-slot curve / uni / aux source, row bypass and reorder; **FX bus 1 and bus 2 parameters and the point-filter gain / Q are modulatable**; MONO and LEGATO separately, LFO anchor to the song position |
 | **Sequencing+** | 12 arp pattern banks, clip swing / sync-to-host / **capture from your playing** / **automation lane**, **MIDI out** of arp and clip notes, key lock (scale quantizer), oscillator copy/paste |
-| **Effects** | **Effect rack**: up to 10 effects per bus, any order, the **same effect as often as you like** (Hyper/Dimension, Distortion, Flanger, Phaser, Chorus, Delay, Compressor (3-band + upward = OTT), Reverb, EQ, Filter, **Bode** frequency shifter with shift / ring mod / spread + LFO + feedback, Utility); **two FX buses** with series / parallel / low-high / low-mid-high / mid-side routing; 14 distortion shapers, reverb algorithms incl. **Convolve** (your own impulse response), Delay HQ; live graph for every effect |
+| **Effects** | **Effect rack**: up to 10 effects per bus, any order, the **same effect as often as you like** (Hyper/Dimension, Distortion, Flanger, Phaser, Chorus, Delay, Compressor (3-band + upward = OTT), Reverb, EQ, Filter, **Bode** frequency shifter with shift / ring mod / spread + LFO + feedback, Utility); **MAIN chain plus two FX buses** (save and load chains) with series / parallel / low-high / low-mid-high / mid-side routing; 14 distortion shapers, reverb algorithms incl. **Convolve** (your own impulse response), Delay HQ; live graph for every effect |
 | **Arpeggiator** | 7 patterns + **16-step Pattern editor**, 18 rates incl. triplets/dotted, gate, swing, octaves, hold |
-| **Browser** | categories, search, favorites, **star ratings and tags** |
-| **Layout** | Serum-style pages: OSC / MIX / FX / MATRIX / GLOBAL; the modules of the OSC page can be rearranged (drag one onto another) |
+| **Browser** | folders, sortable columns, search, favorites, **star ratings and tags**, author and description |
+| **Layout** | Serum-style pages: OSC / MIX / FX / MATRIX / GLOBAL, main menu, CLIP / ARP beside the keyboard; the modules of the OSC page can be rearranged (drag one onto another) |
 | **Themes** | 5 built-in themes, a colour picker for all 20 colours, roundness, see-through panels, a **background picture for the window and for each module type**; save a theme as one `.theme` file (pictures inside) and send it, drop a received one onto the window |
 | **Workflow** | Undo / redo (Ctrl+Z / Ctrl+Y), SETTINGS tab (A4 / scale tuning, MIDI channel, velocity curve) |
-| **MIDI** | **MIDI learn** on every knob, OCT/SEMI transpose spinners (also MIDI-learnable), pitch and mod wheels (can be hidden) |
+| **MIDI** | **MIDI learn** on every knob, transpose (also MIDI-learnable), pitch and mod wheels with separate bend up / down, key and velocity mapping per source |
 | **Low end** | **BASS MONO** (mono below 40–400 Hz), clean output stage (no hidden limiter; a safety clip only above +12 dBFS), peak-normalised wavetables, full-level sub |
 | **Performance** | Poly / Mono / Legato, glide, sustain pedal, mod wheel, pitch bend, aftertouch, on-screen keyboard, oscilloscope |
 | **Presets** | 150 factory presets in categories (built into the plugin, can be hidden but not deleted), user presets / tables / noises as plain files you can drop into folders, `.nypack` preset packs (export / import), HYBRID (mix two presets) and RANDOM (a full new patch) |
@@ -82,7 +82,7 @@ Needs [Rust](https://rustup.rs/) (stable). Linux: `libasound2-dev libgl-dev libx
 
 ```bash
 git clone https://github.com/xslimakx/SyntiTyzer.git
-cd NyashkSynth
+cd SyntiTyzer
 cargo xtask bundle -p nyashksynth --release   # -> target/bundled/SyntiTyzer.vst3
 cargo run --release -p nyashksynth --features standalone   # standalone test app
 ```

@@ -1,3 +1,27 @@
+# SyntiTyzer v1.3.0
+
+**New layout**
+- Lower half with macros, envelopes, LFOs, VELO / NOTE curves and VOICING. MONO and LEGATO switch on and off separately. The anchor button locks an LFO to the song position.
+- Bar by the keyboard: wheels with separate bend up / down ranges, CLIP and ARP with 12 pattern keys, transpose, key, scale, swing, portamento (ALWAYS, SCALED, CURVE).
+- OSC MAPPING: key and velocity range for each source.
+- Unison settings behind a gear button.
+
+**Sound sources**
+- Over a hundred wavetables, in categories with a preview. Warps are grouped by kind.
+- F / M button on SUB, OSC A-C and NOISE: filters or main, filter balance, sends to FX bus 1 and 2.
+- NOISE has a power button.
+
+**Effects, menu, presets**
+- MAIN chain beside the two busses; all effects of a chain are visible; chains can be saved and loaded.
+- New main menu (SOUND, EDIT, FILES, WINDOW).
+- New preset browser: folders, sortable columns, star and tag filters, author and description.
+- Redesigned GLOBAL page.
+
+**Linux**
+- Drag and drop also works when the host window around the plugin accepts drops itself (floating plugin windows).
+
+The [manual](https://github.com/xslimakx/SyntiTyzer/blob/main/docs/MANUAL.md) has new pictures. Old projects and presets open as before.
+
 # SyntiTyzer v1.2.0
 
 **More audio formats**
