@@ -604,6 +604,9 @@ pub fn encode_table(name: &str, t: &Table) -> String {
 
 /// Returns (name, table).
 pub fn decode_table(s: &str) -> Option<(String, Table)> {
+    if let Some(name) = s.strip_prefix("NLB1|") {
+        return crate::wavelib::build(name).map(|t| (name.to_string(), (*t).clone()));
+    }
     let mut it = s.splitn(4, '|');
     if it.next()? != "NWT1" {
         return None;

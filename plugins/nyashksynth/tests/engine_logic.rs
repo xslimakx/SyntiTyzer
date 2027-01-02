@@ -80,6 +80,7 @@ fn bend_range_change_applies_to_held_bend() {
     e.note_on(69, 1.0);
     e.set_bend(1.0);
     e.patch.bend = 12.0;
+    e.patch.bend_down = 12.0;
     let p = render(&mut e, 4096);
     assert!(p.is_finite() && p > 0.0);
 }
@@ -1389,4 +1390,42 @@ fn slices_play_from_their_own_keys() {
             assert_eq!(best, want, "{mode:?} note {note}");
         }
     }
+}
+
+#[test]
+fn key_mapping_silences_or_folds_a_note() {
+    let mut e = engine();
+    e.patch.sub_on = false;
+    // every source starts at C4, so a C2 has nothing to play
+    for m in e.patch.map.iter_mut() {
+        m.0 = 60;
+    }
+    e.note_on(36, 1.0);
+    assert!(render(&mut e, 4800) < 1e-4, "a note outside every range must be silent");
+    let mut e = engine();
+    for m in e.patch.map.iter_mut() {
+        m.0 = 60;
+        m.4 = true;
+    }
+    e.note_on(36, 1.0);
+    assert!(render(&mut e, 4800) > 0.01, "with FOLD the note is moved into the range and sounds");
+}
+
+#[test]
+fn a_bus_send_gets_the_source_and_noise_can_be_switched_off() {
+    let mut e = engine();
+    render(&mut e, 64);
+    e.note_on(60, 1.0);
+    render(&mut e, 640);
+    assert!(e.send.iter().all(|b| b.iter().all(|x| *x == 0.0)), "no send by default");
+    e.patch.send[0] = [1.0, 0.0]; // oscillator A to bus 1
+    let mut l = vec![0.0f32; 640];
+    let mut r = vec![0.0f32; 640];
+    e.process(&mut l, &mut r);
+    assert!(e.send[0].iter().any(|x| x.abs() > 0.01), "bus 1 receives oscillator A");
+    assert!(e.send[2].iter().all(|x| *x == 0.0), "bus 2 stays silent");
+
+    let p = SynthParams::default();
+    let patch = Patch::read(&p, 48000.0);
+    assert!(patch.bal.iter().all(|b| *b == 0.5) && patch.send.iter().all(|s| *s == [0.0, 0.0]));
 }

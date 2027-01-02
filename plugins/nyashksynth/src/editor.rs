@@ -38,6 +38,7 @@ pub enum Overlay {
 
 pub enum TblSrc {
     Builtin(usize),
+    Lib(&'static str),
     File(PathBuf),
 }
 
@@ -45,6 +46,13 @@ pub struct Gui {
     /// SOUND page modulation area: 0..3 = ENV 1-4, 4..11 = LFO 1-8
     pub mod_tab: usize,
     pub env_tab: usize,
+    /// VELO / NOTE curve shown beside the LFO
+    pub curve_tab: usize,
+    /// which source's output popup is open (SUB, A, B, C, NOISE)
+    pub out_pop: Option<usize>,
+    /// the OSC MAPPING window, and whether it edits velocity ranges
+    pub map_open: bool,
+    pub map_vel: bool,
     pub lfo_tab: usize,
     /// the main menu (header) is open
     pub menu_open: bool,
@@ -102,6 +110,10 @@ pub struct Gui {
     pub last_cc_seen: u32,
     pub pmap: Vec<(String, nih_plug::params::internals::ParamPtr)>,
     pub fx_drag: Option<usize>,
+    pub fx_scroll: f32,
+    pub fx_scroll_to: Option<usize>,
+    /// oscillator whose unison settings are open
+    pub uni_pop: Option<usize>,
     pub fx_menu: bool,
     pub fx_mig: u32,
     pub fx_auto: usize,
@@ -114,6 +126,9 @@ pub struct Gui {
     pub spec_fs: f32,
     meta: presets::Meta,
     tag_edit: String,
+    /// author and description of the preset shown in the browser
+    save_author: String,
+    save_desc: String,
     tag_for: String,
     pb: BState,
     save_name: String,
@@ -154,7 +169,12 @@ fn noise_exts() -> Vec<&'static str> {
 pub const OSC_NAMES: [&str; 3] = ["A", "B", "C"];
 
 fn scan_tables() -> Vec<(BItem, TblSrc)> {
-    let mut v: Vec<(BItem, TblSrc)> = NAMES.iter().enumerate().map(|(i, n)| (BItem { name: n.to_string(), cat: "Factory".into(), fav: false, user: false, rating: 0, tags: vec![] }, TblSrc::Builtin(i))).collect();
+    let item = |n: &str, cat: &str| BItem { name: n.to_string(), cat: cat.into(), fav: false, user: false, rating: 0, tags: vec![] };
+    let mut v: Vec<(BItem, TblSrc)> = Vec::new();
+    for (k, cat) in crate::wavelib::CATS.iter().enumerate() {
+        v.extend(NAMES.iter().enumerate().filter(|(i, _)| crate::wavelib::factory_cat(*i) == *cat).map(|(i, n)| (item(n, cat), TblSrc::Builtin(i))));
+        v.extend(crate::wavelib::LIB.iter().filter(|e| e.0 == k).map(|e| (item(e.1, cat), TblSrc::Lib(e.1))));
+    }
     if let Some(d) = files::tables_dir() {
         for e in files::scan(&d, crate::audio::EXTS) {
             v.push((BItem { name: e.name, cat: e.cat, fav: false, user: true, rating: 0, tags: vec![] }, TblSrc::File(e.path)));
@@ -195,6 +215,14 @@ fn use_custom(p: &SynthParams, shared: &Shared, o: usize, name: &str, t: Table) 
 
 fn load_table(setter: &ParamSetter, p: &SynthParams, shared: &Shared, o: usize, src: &TblSrc, frame_size: usize) -> Result<String, String> {
     match src {
+        TblSrc::Lib(name) => {
+            let t = crate::wavelib::build(name).ok_or("unknown wavetable")?;
+            if let Ok(mut g) = osc(p, o).wave.lock() {
+                *g = crate::wavelib::encode(name);
+            }
+            shared.waves[o].set(Some(t));
+            Ok(name.to_string())
+        }
         TblSrc::Builtin(i) => {
             use_builtin(setter, p, shared, o, *i);
             Ok(NAMES[*i].to_string())
@@ -369,6 +397,9 @@ impl Gui {
             last_cc_seen: 0,
             pmap: Vec::new(),
             fx_drag: None,
+            fx_scroll: 0.0,
+            fx_scroll_to: None,
+            uni_pop: std::env::var("NYASHK_UNI").ok().and_then(|v| v.parse().ok()),
             fx_menu: false,
             fx_mig: 0,
             fx_auto: 0,
@@ -387,6 +418,8 @@ impl Gui {
             spec_fs: 48000.0,
             meta: presets::load_meta(),
             tag_edit: String::new(),
+            save_author: String::new(),
+            save_desc: String::new(),
             tag_for: String::new(),
             pb: BState::default(),
             save_name: std::env::var("NYASHK_SAVENAME").unwrap_or_default(),
@@ -404,6 +437,10 @@ impl Gui {
             copy_menu: false,
             mod_tab: 0,
             env_tab: 0,
+            curve_tab: 0,
+            out_pop: std::env::var("NYASHK_OUT").ok().and_then(|v| v.parse().ok()),
+            map_open: false,
+            map_vel: false,
             lfo_tab: 0,
             menu_open: false,
             ucfg: {
@@ -447,7 +484,7 @@ impl Gui {
         }
     }
 
-    fn say(&mut self, now: f64, t: impl Into<String>) {
+    pub fn say(&mut self, now: f64, t: impl Into<String>) {
         self.status = t.into();
         self.status_until = now + 4.0;
     }
@@ -621,7 +658,7 @@ pub fn create(params: Arc<SynthParams>, meters: Arc<Meters>, shared: Arc<Shared>
                                     {
                                         let _c = CatGuard::new(K::SUB);
                                         let _p = PicGuard::new(PIC::SUB);
-                                        sub_panel(ui, setter, p, Rect::from_min_size(r.min, Vec2::new(r.width(), 176.0)));
+                                        sub_panel(ui, setter, p, st, Rect::from_min_size(r.min, Vec2::new(r.width(), 176.0)));
                                     }
                                     let _c = CatGuard::new(K::NOISE);
                                     let _p = PicGuard::new(PIC::NOISE);
@@ -639,25 +676,7 @@ pub fn create(params: Arc<SynthParams>, meters: Arc<Meters>, shared: Arc<Shared>
                                 }
                             }
                         }
-                        for (m, r) in bot_r.iter().enumerate() {
-                            match m {
-                                0 => {
-                                    let _c = CatGuard::new(K::ENV);
-                                    let _p = PicGuard::new(PIC::ENV);
-                                    env_module(ui, setter, p, st, *r, now);
-                                }
-                                1 => {
-                                    let _c = CatGuard::new(K::LFO);
-                                    let _p = PicGuard::new(PIC::LFO);
-                                    lfo_module(ui, setter, p, &shared, &meters, st, *r);
-                                }
-                                _ => {
-                                    let _c = CatGuard::new(K::VOICE);
-                                    let _p = PicGuard::new(PIC::VOICING);
-                                    voicing_module(ui, setter, p, st, *r);
-                                }
-                            }
-                        }
+                        mod_row(ui, setter, p, &shared, &meters, st, &bot_r, o, now);
                         if st.layout_edit {
                             layout_overlay(ui, st, &top_r, &bot_r, now);
                         }
@@ -665,7 +684,7 @@ pub fn create(params: Arc<SynthParams>, meters: Arc<Meters>, shared: Arc<Shared>
                     6 => {
                         let _c = CatGuard::new(K::VOICE);
                         let _p = PicGuard::new(PIC::MIX);
-                        let c = page_panel(ui, "MIX", rect(14.0, 56.0, 1430.0, 690.0));
+                        let c = page_panel(ui, "MIX", rect(14.0, 56.0, 1430.0, 336.0));
                         mix_page(ui, setter, p, st, c);
                     }
                     1 => {
@@ -679,30 +698,14 @@ pub fn create(params: Arc<SynthParams>, meters: Arc<Meters>, shared: Arc<Shared>
                     2 => {
                         let _c = CatGuard::new(K::MATRIX);
                         let _p = PicGuard::new(PIC::MATRIX);
-                        let c = page_panel(ui, "MODULATION MATRIX  (all routes. Add one here, or drag a chip from the bottom strip onto a knob on SOUND / FX / SETTINGS)", rect(14.0, 56.0, 1430.0, 690.0));
-                        matrix_tab(ui, setter, p, st, c);
+                        let c = page_panel(ui, "MODULATION MATRIX  (all routes. Add one here, or drag a chip from the MACROS column onto any knob)", rect(14.0, 56.0, 1430.0, 336.0));
+                        matrix_tab(ui, setter, p, &meters, st, c);
                     }
                     3 => {
                         let _c = CatGuard::new(K::FX);
                         let _p = PicGuard::new(PIC::FX);
-                        let c = page_panel(ui, "EFFECTS", rect(14.0, 56.0, 1430.0, 690.0));
-                        let sr = fxui::fx_tab(ui, setter, p, st, c);
-                        painter.rect_filled(sr, rad(4), shade(-0.023));
-                        painter.rect_stroke(sr, rad(4), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
-                        let inner = sr.shrink2(Vec2::new(40.0, 14.0));
-                        let sp = painter.with_clip_rect(sr);
-                        for db in [-60.0f32, -40.0, -20.0, 0.0] {
-                            let y = inner.bottom() - inner.height() * (db + 80.0) / 80.0;
-                            sp.line_segment([Pos2::new(inner.left(), y), Pos2::new(inner.right(), y)], Stroke::new(1.0_f32, shade(0.044)));
-                            sp.text(Pos2::new(inner.left() - 6.0, y), Align2::RIGHT_CENTER, format!("{db:.0}"), mono(8.5), DIM());
-                        }
-                        for (f, t) in [(50.0f32, "50"), (100.0, "100"), (200.0, "200"), (500.0, "500"), (1000.0, "1k"), (2000.0, "2k"), (5000.0, "5k"), (10000.0, "10k")] {
-                            let x = inner.left() + inner.width() * (f / 20.0).ln() / 1000.0f32.ln();
-                            sp.line_segment([Pos2::new(x, inner.top()), Pos2::new(x, inner.bottom())], Stroke::new(1.0_f32, shade(0.044)));
-                            sp.text(Pos2::new(x, inner.bottom() + 8.0), Align2::CENTER_CENTER, t, mono(8.5), DIM());
-                        }
-                        draw_spectrum(&sp, inner, &st.spec, st.spec_fs, -80.0, shade(0.680));
-                        sp.text(Pos2::new(sr.right() - 10.0, sr.top() + 10.0), Align2::RIGHT_CENTER, "OUTPUT SPECTRUM", mono(9.5), DIM());
+                        let c = page_panel(ui, "EFFECTS", rect(14.0, 56.0, 1430.0, 336.0));
+                        fxui::fx_tab(ui, setter, p, st, c);
                     }
                     4 => {
                         let _c = CatGuard::new(K::SEQ);
@@ -715,7 +718,7 @@ pub fn create(params: Arc<SynthParams>, meters: Arc<Meters>, shared: Arc<Shared>
                     _ => {
                         let _c = CatGuard::new(K::VOICE);
                         let _p = PicGuard::new(PIC::GLOBAL);
-                        let c = page_panel(ui, if st.set_page == 1 { "THEME & LAYOUT" } else { "SETTINGS" }, rect(14.0, 56.0, 1430.0, 690.0));
+                        let c = page_panel(ui, if st.set_page == 1 { "THEME & LAYOUT" } else { "SETTINGS" }, rect(14.0, 56.0, 1430.0, 714.0));
                         // sub-pages: general settings | theme & layout
                         for (k, (n, tip)) in [("GENERAL", "Tuning, MIDI, sound quality, MIDI bindings"), ("THEME & LAYOUT", "Colours, pictures, roundness, module order: make your own look, save it as a theme and share the file")].iter().enumerate() {
                             if pill_tip(ui, Rect::from_min_size(Pos2::new(c.right() - 290.0 + 150.0 * k as f32 - if k == 0 { 30.0 } else { 0.0 }, c.top() - 34.0), Vec2::new(if k == 0 { 110.0 } else { 140.0 }, 22.0)), n, st.set_page == k, tip) {
@@ -733,18 +736,18 @@ pub fn create(params: Arc<SynthParams>, meters: Arc<Meters>, shared: Arc<Shared>
                     }
                 }
 
-                // ================================================= bottom strip: sources, macros, voice
+                if matches!(st.tab, 6 | 3 | 2) {
+                    let (_, bot_r) = osc_page_rects(&st.ucfg, o);
+                    mod_row(ui, setter, p, &shared, &meters, st, &bot_r, o, now);
+                }
+
+                // ================================================= performance bar
                 {
-                    let _c = CatGuard::new(K::MACRO);
+                    let _c = CatGuard::new(K::VOICE);
                     let _p = PicGuard::new(PIC::MACROS);
-                    strip(ui, setter, p, st, rect(14.0, 752.0, 1430.0, 80.0), now);
+                    lower::bottom_bar(ui, setter, p, &meters, st, o);
                 }
-                if p.show_wheels.value() {
-                    wheels_panel(ui, setter, p, &meters, rect(14.0, 838.0, 118.0, 54.0));
-                    keyboard(ui, &meters, rect(138.0, 840.0, 1306.0, 50.0));
-                } else {
-                    keyboard(ui, &meters, rect(14.0, 840.0, 1430.0, 50.0));
-                }
+                lower::map_window(ui, setter, p, st, o);
 
                 // ================================================= overlays
                 learn_end(p, st, &meters, now);
@@ -771,7 +774,7 @@ pub fn create(params: Arc<SynthParams>, meters: Arc<Meters>, shared: Arc<Shared>
                         st.ms_dirty = None;
                     }
                 }
-                drop_files(ui, setter, p, &shared, st, o, now);
+                drop_files(ui, setter, p, &shared, &meters, st, o, now);
 
                 // resize grip (keeps proportions)
                 let grip = Rect::from_min_size(full.max - Vec2::splat(13.0), Vec2::splat(13.0));
@@ -802,6 +805,38 @@ pub fn create(params: Arc<SynthParams>, meters: Arc<Meters>, shared: Arc<Shared>
             }
         },
     )
+}
+
+/// The modulators under a page: envelopes, LFOs and voicing.
+#[allow(clippy::too_many_arguments)]
+#[path = "lower.rs"]
+mod lower;
+
+fn mod_row(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, meters: &Meters, st: &mut Gui, bot_r: &[Rect; 3], o: Pos2, now: f64) {
+    {
+        let _c = CatGuard::new(K::MACRO);
+        let _p = PicGuard::new(PIC::MACROS);
+        lower::macros(ui, setter, p, st, Rect::from_min_size(o + Vec2::new(14.0, 398.0), Vec2::new(162.0, 372.0)), now);
+    }
+    for (m, r) in bot_r.iter().enumerate() {
+        match m {
+            0 => {
+                let _c = CatGuard::new(K::ENV);
+                let _p = PicGuard::new(PIC::ENV);
+                lower::env_module(ui, setter, p, st, *r);
+            }
+            1 => {
+                let _c = CatGuard::new(K::LFO);
+                let _p = PicGuard::new(PIC::LFO);
+                lower::lfo_module(ui, setter, p, shared, meters, st, *r);
+            }
+            _ => {
+                let _c = CatGuard::new(K::VOICE);
+                let _p = PicGuard::new(PIC::VOICING);
+                lower::voicing_module(ui, setter, p, meters, st, *r, now);
+            }
+        }
+    }
 }
 
 /// Computer keyboard as a piano (Ableton layout: A W S E D F T G Y H U J K O L P ;  - Z / X = octave).
@@ -870,7 +905,7 @@ fn header(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, s
     let _ = time;
     painter.hline(o.x + 14.0..=o.x + BASE_W - 14.0, o.y + 49.0, Stroke::new(1.0_f32, LINE()));
     // ---- view tabs (Serum-style): OSC, MIX, FX, MATRIX, GLOBAL
-    let views: [(&str, usize, &str); 6] = [("OSC", 0, "Oscillators, filters, envelopes, LFOs"), ("MIX", 6, "Mixer: levels, panning and routing of every source"), ("FX", 3, "Effect rack: two buses, any order"), ("MATRIX", 2, "Modulation matrix: every route"), ("SEQ", 4, "Arpeggiator and clip sequencer"), ("GLOBAL", 5, "Tuning, MIDI, bindings, all LFOs, theme")];
+    let views: [(&str, usize, &str); 5] = [("OSC", 0, "Oscillators, filters, envelopes, LFOs"), ("MIX", 6, "Mixer: levels, panning and routing of every source"), ("FX", 3, "Effect rack: two buses, any order"), ("MATRIX", 2, "Modulation matrix: every route"), ("GLOBAL", 5, "Tuning, MIDI, bindings, all LFOs, theme")];
     for (k, (n, t, tip)) in views.iter().enumerate() {
         let r = rect(166.0 + k as f32 * 56.0, 13.0, 54.0, 28.0);
         let resp = ui.interact(r, egui::Id::new(("view", k)), Sense::click()).on_hover_text(*tip);
@@ -1147,7 +1182,7 @@ fn master_section(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, meters: &M
 // ===================================================================== overlays
 
 /// Drag and drop from a file manager: audio -> wavetable / sample / granular (or noise over the SUB/NOISE panel), .nyp -> preset.
-fn drop_files(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, st: &mut Gui, o: Pos2, now: f64) {
+fn drop_files(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, meters: &Meters, st: &mut Gui, o: Pos2, now: f64) {
     // the modules where they really are (the order is the user's)
     let (top_r, bot_r) = osc_page_rects(&st.ucfg, o);
     let (area_a, area_b, area_c) = (top_r[1], top_r[2], top_r[3]);
@@ -1189,6 +1224,23 @@ fn drop_files(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Share
                 dropped = v;
                 pos = p;
             }
+            (Ok(v), PickFor::SaveMidi) => {
+                let map = p.cc_map.lock().map(|g| g.clone()).unwrap_or_default();
+                match std::fs::write(&v[0], map) {
+                    Ok(()) => st.say(now, format!("MIDI map saved to {}", v[0].display())),
+                    Err(e) => st.say(now, e.to_string()),
+                }
+            }
+            (Ok(v), PickFor::LoadMidi) => match std::fs::read_to_string(&v[0]) {
+                Ok(t) => {
+                    if let Ok(mut g) = p.cc_map.lock() {
+                        *g = t.trim().to_string();
+                    }
+                    crate::rebuild_cc_map(p, meters);
+                    st.say(now, "MIDI map loaded".to_string());
+                }
+                Err(e) => st.say(now, e.to_string()),
+            },
             (Ok(v), PickFor::ExportTheme) => {
                 let path = &v[0];
                 match std::fs::write(path, theme::to_text_full(&st.ucfg.pal, &st.ucfg.imgs)) {
@@ -1403,147 +1455,9 @@ fn overlays(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared,
     }
 }
 
-fn preset_overlay(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, st: &mut Gui, area: Rect, now: f64) {
-    if now - st.last_scan > 2.5 {
-        st.presets = presets::list_all();
-        st.last_scan = now;
-    }
-    let cur_name = p.preset_name.lock().map(|g| g.clone()).unwrap_or_default();
-    let items: Vec<BItem> = st
-        .presets
-        .iter()
-        .map(|r| {
-            let (rating, tags) = st.meta.get(&r.key()).cloned().unwrap_or((0, vec![]));
-            BItem { name: r.name.clone(), cat: r.cat.clone(), fav: st.favs.contains(&r.key()), user: r.is_user(), rating, tags }
-        })
-        .collect();
-    let sel = st.presets.iter().position(|r| r.name == cur_name);
-    let act = browse::browser(ui, area, "PRESETS", &items, sel, &mut st.pb, true, "presets");
-    // footer: save, delete, open folder
-    let f = browse::footer(area);
-    let y = f.top() + 4.0;
-    ui.painter().text(Pos2::new(f.left(), y + 12.0), Align2::LEFT_CENTER, "SAVE AS", mono(10.0), DIM());
-    let nr = Rect::from_min_size(Pos2::new(f.left() + 62.0, y), Vec2::new(250.0, 24.0));
-    let te = egui::TextEdit::singleline(&mut st.save_name).font(mono(12.0)).hint_text("preset name").desired_width(nr.width()).margin(egui::Margin::symmetric(6, 4));
-    ui.put(nr, te);
-    ui.painter().text(Pos2::new(nr.right() + 14.0, y + 12.0), Align2::LEFT_CENTER, "CATEGORY", mono(10.0), DIM());
-    let cr = Rect::from_min_size(Pos2::new(nr.right() + 84.0, y), Vec2::new(170.0, 24.0));
-    let te = egui::TextEdit::singleline(&mut st.save_cat).font(mono(12.0)).hint_text("Bass, Lead, Pad...").desired_width(cr.width()).margin(egui::Margin::symmetric(6, 4));
-    ui.put(cr, te);
-    if pill_tip(ui, Rect::from_min_size(Pos2::new(cr.right() + 10.0, y), Vec2::new(70.0, 24.0)), "SAVE", true, "Write the preset file into its category folder") {
-        match presets::save_user(p, &st.save_name, &st.save_cat) {
-            Ok(path) => {
-                if let Ok(mut g) = p.preset_name.lock() {
-                    *g = files::clean_name(&st.save_name);
-                }
-                st.rescan();
-                st.say(now, format!("saved {}", path.file_name().and_then(|x| x.to_str()).unwrap_or("")));
-            }
-            Err(e) => st.say(now, format!("not saved: {e}")),
-        }
-    }
-    let selr = sel.and_then(|i| st.presets.get(i)).cloned();
-    if let Some(r) = selr.as_ref().filter(|r| r.is_user()) {
-        if pill_tip(ui, Rect::from_min_size(Pos2::new(cr.right() + 88.0, y), Vec2::new(64.0, 24.0)), "DELETE", false, "Delete the selected user preset file") {
-            presets::delete_user(r);
-            st.rescan();
-            st.say(now, format!("deleted {}", r.name));
-        }
-    }
-    if let Some(r) = selr.as_ref().filter(|r| !r.is_user()) {
-        if pill_tip(ui, Rect::from_min_size(Pos2::new(cr.right() + 88.0, y), Vec2::new(64.0, 24.0)), "HIDE", false, "Factory presets are built into the plugin and cannot be deleted from disk. HIDE removes this one from the browser (RESTORE brings every hidden preset back).") {
-            let mut h = presets::load_hidden();
-            h.push(r.key());
-            presets::save_hidden(&h);
-            st.hidden_n = h.len();
-            st.rescan();
-            st.say(now, format!("hidden {}", r.name));
-        }
-    }
-    let nhid = st.hidden_n;
-    if nhid > 0 && pill_tip(ui, Rect::from_min_size(Pos2::new(cr.right() + 158.0, y), Vec2::new(104.0, 24.0)), &format!("RESTORE {nhid}"), false, "Show all hidden factory presets again") {
-        presets::save_hidden(&[]);
-        st.hidden_n = 0;
-        st.rescan();
-        st.say(now, format!("{nhid} presets restored"));
-    }
-    if pill_tip(ui, Rect::from_min_size(Pos2::new(f.right() - 340.0, y), Vec2::new(122.0, 24.0)), "EXPORT PACK", false, "Bundle all your own presets into one .nypack file (Packs folder) that you can share") {
-        match presets::export_pack("SyntiTyzer User Pack", None) {
-            Ok((path, n)) => st.say(now, format!("{n} presets exported to {}", path.display())),
-            Err(e) => st.say(now, e),
-        }
-    }
-    if pill_tip(ui, Rect::from_min_size(Pos2::new(f.right() - 470.0, y), Vec2::new(124.0, 24.0)), "IMPORT PACKS", false, "Unpack every .nypack from the Packs folder into your presets (nothing is overwritten)") {
-        match presets::import_packs() {
-            Ok(n) => {
-                st.presets = presets::list_all();
-                st.say(now, format!("{n} presets imported"));
-            }
-            Err(e) => st.say(now, e),
-        }
-    }
-    file_btn(ui, st, Rect::from_min_size(Pos2::new(f.right() - 340.0, y), Vec2::new(124.0, 24.0)), "OPEN FILE...", "Choose a .nyp preset anywhere on your computer: it is loaded and copied into your presets", "Open a SyntiTyzer preset", crate::pick::PRESETS, false, area.center());
-    if pill_tip(ui, Rect::from_min_size(Pos2::new(f.right() - 210.0, y), Vec2::new(116.0, 24.0)), "OPEN FOLDER", false, "Open the preset folder in your file manager. Drop .nyp files (or whole category folders) in there.") {
-        if let Some(d) = files::presets_dir() {
-            files::open_folder(&d);
-        }
-    }
-    if pill_tip(ui, Rect::from_min_size(Pos2::new(f.right() - 88.0, y), Vec2::new(88.0, 24.0)), "RESCAN", false, "Look for new files now") {
-        st.rescan();
-        st.say(now, "folders rescanned");
-    }
-    ui.painter().text(Pos2::new(f.left(), y + 40.0), Align2::LEFT_CENTER, "Click: load. Up / Down: step. Stars: rating (left), favorite (right).", mono(9.5), DIM());
-    if let Some(r) = selr.as_ref() {
-        let key = r.key();
-        if st.tag_for != key {
-            st.tag_for = key.clone();
-            st.tag_edit = st.meta.get(&key).map(|m| m.1.join(", ")).unwrap_or_default();
-        }
-        ui.painter().text(Pos2::new(f.left() + 560.0, y + 40.0), Align2::LEFT_CENTER, "TAGS", mono(10.0), DIM());
-        let tr = Rect::from_min_size(Pos2::new(f.left() + 600.0, y + 28.0), Vec2::new(300.0, 24.0));
-        let te = egui::TextEdit::singleline(&mut st.tag_edit).font(mono(12.0)).hint_text("bass, dark, wobble").desired_width(tr.width()).margin(egui::Margin::symmetric(6, 4));
-        ui.put(tr, te);
-        if pill_tip(ui, Rect::from_min_size(Pos2::new(tr.right() + 8.0, y + 28.0), Vec2::new(64.0, 24.0)), "SET", false, "Store these comma separated tags for the selected preset") {
-            let tags: Vec<String> = st.tag_edit.split(',').map(|x| x.trim().to_lowercase()).filter(|x| !x.is_empty()).collect();
-            let e = st.meta.entry(key).or_insert((0, vec![]));
-            e.1 = tags;
-            presets::save_meta(&st.meta);
-            st.say(now, "tags saved");
-        }
-    }
-    match act {
-        BAct::Pick(i) => {
-            if let Some(r) = st.presets.get(i).cloned() {
-                if let Err(e) = presets::load(setter, p, shared, &r) {
-                    st.say(now, e);
-                }
-                st.save_name = r.name.clone();
-                st.save_cat = r.cat.clone();
-            }
-        }
-        BAct::Fav(i) => {
-            if let Some(r) = st.presets.get(i) {
-                let k = r.key();
-                if let Some(pos) = st.favs.iter().position(|x| *x == k) {
-                    st.favs.remove(pos);
-                } else {
-                    st.favs.push(k);
-                }
-                presets::save_favs(&st.favs);
-            }
-        }
-        BAct::Rate(i, v) => {
-            if let Some(r) = st.presets.get(i) {
-                let k = r.key();
-                let e = st.meta.entry(k).or_insert((0, vec![]));
-                e.0 = v;
-                presets::save_meta(&st.meta);
-            }
-        }
-        BAct::Close => st.overlay = Overlay::None,
-        BAct::None => {}
-    }
-}
+#[path = "presetui.rs"]
+mod presetui;
+use presetui::preset_overlay;
 
 #[allow(clippy::too_many_arguments)]
 fn table_overlay(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, st: &mut Gui, area: Rect, oi: usize, now: f64) {
@@ -1843,9 +1757,9 @@ fn osc_page_rects(c: &UiCfg, o: Pos2) -> ([Rect; 5], [Rect; 3]) {
         x += theme::TOP_W[m] + 6.0;
     }
     let mut bot = [Rect::NOTHING; 3];
-    let mut x = 14.0;
+    let mut x = 182.0;
     for &m in &c.bot {
-        bot[m] = Rect::from_min_size(Pos2::new(o.x + x, o.y + 400.0), Vec2::new(theme::BOT_W[m], 346.0));
+        bot[m] = Rect::from_min_size(Pos2::new(o.x + x, o.y + 398.0), Vec2::new(theme::BOT_W[m], 372.0));
         x += theme::BOT_W[m] + 6.0;
     }
     (top, bot)
@@ -1929,6 +1843,7 @@ fn osc_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared
     power_btn(ui, setter, &op.on, Pos2::new(r.left() + 16.0, r.top() + 15.0), "Oscillator on / off");
     painter.text(Pos2::new(r.left() + 32.0, r.top() + 15.0), Align2::LEFT_CENTER, format!("OSC {name}"), mono(12.0), if op.on.value() { WHITE() } else { DIM() });
     enum_combo_sz(ui, setter, &op.mode, &format!("oscmode{o}"), Rect::from_min_size(Pos2::new(r.left() + 92.0, r.top() + 4.0), Vec2::new(112.0, 22.0)), 11.0);
+    lower::out_button(ui, setter, p, st, Rect::from_min_size(Pos2::new(r.right() - 76.0, r.top() + 5.0), Vec2::new(22.0, 20.0)), o + 1);
     if pill_tip(ui, Rect::from_min_size(Pos2::new(r.right() - 52.0, r.top() + 5.0), Vec2::new(22.0, 20.0)), "C", false, "COPY: every setting of this oscillator (wavetable / sample included)") {
         let vals: Vec<f32> = op.param_map().iter().map(|(_, ptr, _)| unsafe { ptr.unmodulated_normalized_value() }).collect();
         let w = op.wave.lock().map(|g| g.clone()).unwrap_or_default();
@@ -1941,19 +1856,20 @@ fn osc_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared
     }
     ui.set_opacity(if op.on.value() { 1.0 } else { 0.55 });
     // pitch column: OCT / SEM (or HARM, RATIO, STEP) / FIN / tuning mode
+    let pw = ((r.width() - 16.0 - 12.0) / 4.0).floor();
     let px = r.left() + 8.0;
-    let pw = 44.0;
-    val_box(ui, setter, &op.oct, Rect::from_min_size(Pos2::new(px, r.top() + 38.0), Vec2::new(pw, 30.0)), "OCT", "Octave");
+    let pr = |k: usize| Rect::from_min_size(Pos2::new(px + (pw + 4.0) * k as f32, r.top() + 29.0), Vec2::new(pw, 30.0));
+    val_box(ui, setter, &op.oct, pr(0), "OCT", "Octave");
     match op.tune_mode.value() {
-        OscTune::Semitone => val_box(ui, setter, &op.semi, Rect::from_min_size(Pos2::new(px, r.top() + 72.0), Vec2::new(pw, 30.0)), "SEM", "Semitones"),
-        OscTune::Step => val_box(ui, setter, &op.semi, Rect::from_min_size(Pos2::new(px, r.top() + 72.0), Vec2::new(pw, 30.0)), "STEP", "Steps of the KEY LOCK scale (GLOBAL page)"),
-        OscTune::Harmonic => val_box(ui, setter, &op.harm, Rect::from_min_size(Pos2::new(px, r.top() + 72.0), Vec2::new(pw, 30.0)), "HARM", "Harmonic number: 1 = played pitch, 2 = octave up, 3 = octave + fifth ..."),
-        OscTune::Ratio => val_box(ui, setter, &op.ratio, Rect::from_min_size(Pos2::new(px, r.top() + 72.0), Vec2::new(pw, 30.0)), "RATIO", "Frequency ratio to the played pitch"),
+        OscTune::Semitone => val_box(ui, setter, &op.semi, pr(1), "SEM", "Semitones"),
+        OscTune::Step => val_box(ui, setter, &op.semi, pr(1), "STEP", "Steps of the KEY LOCK scale (GLOBAL page)"),
+        OscTune::Harmonic => val_box(ui, setter, &op.harm, pr(1), "HARM", "Harmonic number: 1 = played pitch, 2 = octave up, 3 = octave + fifth ..."),
+        OscTune::Ratio => val_box(ui, setter, &op.ratio, pr(1), "RATIO", "Frequency ratio to the played pitch"),
     }
     mdst([ModDst::APitch, ModDst::BPitch, ModDst::CPitch][o]);
-    val_box(ui, setter, &op.fine, Rect::from_min_size(Pos2::new(px, r.top() + 106.0), Vec2::new(pw, 30.0)), "FIN", "Fine tune in cents (modulation: +-24 semitones)");
+    val_box(ui, setter, &op.fine, pr(2), "FIN", "Fine tune in cents (modulation: +-24 semitones)");
     {
-        let lr = Rect::from_min_size(Pos2::new(px, r.top() + 142.0), Vec2::new(pw, 30.0));
+        let lr = pr(3);
         let resp = ui.interact(lr, egui::Id::new(("tunemode", o)), Sense::click()).on_hover_text("Tuning mode: SEMI (semitones), HARM (harmonic number), RATIO (free ratio), STEP (scale steps). Click to switch.");
         painter.text(Pos2::new(lr.center().x, lr.top() + 5.0), Align2::CENTER_CENTER, "MODE", mono(8.5), DIM());
         let br = Rect::from_min_max(Pos2::new(lr.left(), lr.top() + 11.0), lr.max);
@@ -1966,19 +1882,24 @@ fn osc_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared
         }
     }
     let sm = matches!(op.mode.value(), OscMode::Sample | OscMode::Granular | OscMode::Multisample);
-    let dx = r.left() + 58.0;
+    let dx = r.left() + 8.0;
     if op.mode.value() == OscMode::Multisample || sm {
         // display on the left, the sample controls in a column on the right
-        let disp = Rect::from_min_max(Pos2::new(dx, r.top() + 38.0), Pos2::new(r.right() - 136.0, r.top() + 176.0));
+        let disp = Rect::from_min_max(Pos2::new(dx, r.top() + 64.0), Pos2::new(r.right() - 136.0, r.top() + 196.0));
         if op.mode.value() == OscMode::Multisample {
             multi_panel(ui, setter, p, shared, st, r, o, disp);
         } else {
             sample_panel(ui, setter, p, shared, st, r, o, disp);
         }
     } else {
-        // table bar: < name > (click = browser), EDIT
-        let tbar = Rect::from_min_max(Pos2::new(dx, r.top() + 38.0), Pos2::new(r.right() - 8.0, r.top() + 58.0));
+        let disp = Rect::from_min_max(Pos2::new(dx, r.top() + 64.0), Pos2::new(r.right() - 8.0, r.top() + 174.0));
         let wname = wave_name(p, o);
+        let tbl = cur_table(shared, p, o);
+        if wave_display(ui, setter, disp, op, &tbl, &wname, &format!("wavedisp{o}")) {
+            st.open_edit(shared, p, o);
+        }
+        // name bar under the wave: < name > (menu by category with a preview), EDIT
+        let tbar = Rect::from_min_max(Pos2::new(dx, r.top() + 177.0), Pos2::new(r.right() - 8.0, r.top() + 197.0));
         let list_len = st.tables.len().max(1);
         let cur_i = st.tables.iter().position(|(b, _)| b.name == wname);
         let mut step: Option<usize> = None;
@@ -1986,13 +1907,13 @@ fn osc_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared
             step = Some(cur_i.map(|i| (i + list_len - 1) % list_len).unwrap_or(0));
         }
         let nr = Rect::from_min_max(Pos2::new(tbar.left() + 22.0, tbar.top()), Pos2::new(tbar.right() - 70.0, tbar.bottom()));
-        let nresp = ui.interact(nr, egui::Id::new(("tblname", o)), Sense::click()).on_hover_text("Open the wavetable browser (factory tables + your audio files)");
-        painter.rect_filled(nr, rad(3), if nresp.hovered() { PANEL2() } else { shade(0.003) });
-        let shown: String = if wname.chars().count() > 22 { wname.chars().take(21).collect::<String>() + "~" } else { wname.clone() };
-        painter.text(nr.center(), Align2::CENTER_CENTER, shown, mono(10.5), WHITE());
-        if nresp.clicked() {
-            st.rescan();
-            st.overlay = Overlay::Tables(o);
+        if let Some(i) = table_menu(ui, st, o, nr, &wname) {
+            if i == usize::MAX {
+                st.rescan();
+                st.overlay = Overlay::Tables(o);
+            } else {
+                step = Some(i);
+            }
         }
         if pill_tip(ui, Rect::from_min_size(Pos2::new(nr.right() + 2.0, tbar.top()), Vec2::new(20.0, 20.0)), ">", false, "Next wavetable") {
             step = Some(cur_i.map(|i| (i + 1) % list_len).unwrap_or(0));
@@ -2008,20 +1929,15 @@ fn osc_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared
                 }
             }
         }
-        let disp = Rect::from_min_max(Pos2::new(dx, r.top() + 62.0), Pos2::new(r.right() - 8.0, r.top() + 176.0));
-        let tbl = cur_table(shared, p, o);
-        if wave_display(ui, setter, disp, op, &tbl, &wname, &format!("wavedisp{o}")) {
-            st.open_edit(shared, p, o);
-        }
     }
     // warp row (wavetable / spectral)
-    let wy = r.top() + 182.0;
+    let wy = r.top() + 201.0;
     let ww = (r.width() - 24.0) / 2.0;
     if !sm && op.mode.value() != OscMode::Multisample {
         warp_combo(ui, setter, op, &op.warp_mode, &op.fm_src, &format!("warpm{o}"), Rect::from_min_size(Pos2::new(r.left() + 8.0, wy), Vec2::new(ww, 20.0)), o);
         warp_combo(ui, setter, op, &op.warp2_mode, &op.fm_src2, &format!("warpm2{o}"), Rect::from_min_size(Pos2::new(r.left() + 16.0 + ww, wy), Vec2::new(ww, 20.0)), o);
     }
-    osc_knobs(ui, setter, p, r, o, sm);
+    osc_knobs(ui, setter, p, st, r, o, sm);
     ui.set_opacity(1.0);
 }
 
@@ -2034,40 +1950,44 @@ fn warp_combo(ui: &mut Ui, setter: &ParamSetter, _op: &OscParams, wp: &EnumParam
     let is_x = |m: WarpMode| matches!(m, WarpMode::Fm | WarpMode::Am | WarpMode::Rm);
     let kind = |m: WarpMode| match m { WarpMode::Fm => "FM", WarpMode::Am => "AM", _ => "RM" };
     let shown = if is_x(cur) { format!("{} ({})", kind(cur), src_names[eff]) } else { names[cur.to_index()].to_string() };
-    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect), |ui| {
-        ui.spacing_mut().interact_size.y = rect.height();
-        egui::ComboBox::from_id_salt(id).height(380.0).width(rect.width()).truncate().selected_text(egui::RichText::new(shown).font(mono(12.0))).show_ui(ui, |ui| {
-            for (i, n) in names.iter().enumerate() {
-                let m = WarpMode::from_index(i);
-                if is_x(m) {
-                    // flat list: one entry per source ("FM (B)", "FM (C)", "FM (Sub)" ...), no sub-menus to miss
-                    for (s, sn) in src_names.iter().enumerate() {
-                        if s == o {
-                            continue; // an oscillator can not modulate itself
-                        }
-                        let on = cur == m && eff == s;
-                        if ui.selectable_label(on, egui::RichText::new(format!("{} ({})", kind(m), sn)).font(mono(12.0))).clicked() {
-                            set_e(setter, srcp, <FmSrc as Enum>::from_index(s + 1));
-                            set_e(setter, wp, m);
-                        }
-                    }
-                } else if ui.selectable_label(i == cur.to_index(), egui::RichText::new(*n).font(mono(12.0))).clicked() {
-                    set_e(setter, wp, m);
-                }
-            }
-        });
-    });
+    use crate::menus::{Group, Item};
+    // ids: warp mode index, and source + 1 in the hundreds for FM / AM / RM
+    let item = |m: WarpMode, label: &str| Item { label: label.to_string(), id: m.to_index(), on: cur == m };
+    let plain = |name: &str, list: &[WarpMode]| Group { name: name.to_string(), items: list.iter().map(|m| item(*m, names[m.to_index()])).collect() };
+    use WarpMode as W;
+    let mut menu = vec![
+        plain("", &[W::Off, W::Sync]),
+        plain("Bend", &[W::BendPlus, W::BendMinus, W::BendBoth, W::SineBend, W::Asym]),
+        plain("Shape", &[W::Pwm, W::Mirror, W::Flip, W::Pinch, W::Twist, W::Quantize]),
+        plain("Distortion", &[W::Fold, W::Clip, W::Ripple]),
+        plain("Self", &[W::SelfFm, W::SelfAm, W::SelfRm]),
+    ];
+    for m in [W::Fm, W::Am, W::Rm] {
+        let items = src_names
+            .iter()
+            .enumerate()
+            .filter(|(s, _)| *s != o) // an oscillator can not modulate itself
+            .map(|(s, sn)| Item { label: format!("{} from {sn}", kind(m)), id: (s + 1) * 100 + m.to_index(), on: cur == m && eff == s })
+            .collect();
+        menu.push(Group { name: kind(m).to_string(), items });
+    }
+    if let Some(i) = crate::menus::cat_menu(ui, id, rect, &shown, 11.5, &menu, None) {
+        if i >= 100 {
+            set_e(setter, srcp, <FmSrc as Enum>::from_index(i / 100));
+        }
+        set_e(setter, wp, WarpMode::from_index(i % 100));
+    }
 }
 
-fn osc_knobs(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, r: Rect, o: usize, sm: bool) {
+fn osc_knobs(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, r: Rect, o: usize, sm: bool) {
     let op = osc(p, o);
     let (pos_d, wrp_d, lvl_d, pan_d, bl_d) = match o { 0 => (ModDst::APos, ModDst::AWarp, ModDst::ALevel, ModDst::APan, ModDst::ABlend), 1 => (ModDst::BPos, ModDst::BWarp, ModDst::BLevel, ModDst::BPan, ModDst::BBlend), _ => (ModDst::CPos, ModDst::CWarp, ModDst::CLevel, ModDst::CPan, ModDst::CBlend) };
     let w2 = ((r.width() - 16.0) / 7.0).floor();
     let x0 = r.left() + 8.0;
-    let y1 = r.top() + 208.0;
-    let y2 = r.top() + 272.0;
+    let y1 = r.top() + 220.0;
+    let y2 = r.top() + 274.0;
+    let w4 = ((r.width() - 16.0) / 4.0).floor();
     // ---- row 1: unison
-    let w1 = ((r.width() - 16.0) / 5.0).floor();
     if sm && op.mode.value() == OscMode::Granular {
         // grains have no unison: the row holds the grain controls instead
         // destinations of this oscillator, in the order of `ModDst` from `AGScan`
@@ -2085,16 +2005,17 @@ fn osc_knobs(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, r: Rect, o: usi
         gd(6);
         knob_s(ui, setter, &op.g_width, "WIDTH", cell(x0 + w2 * 6.0, y1, w2), "Stereo spread: every grain lands somewhere else between left and right", false);
     } else if op.mode.value() == OscMode::Spectral {
-        ui.painter().text(Pos2::new(r.center().x, y1 + 26.0), Align2::CENTER_CENTER, "spectral: 1 voice, 64 partials", mono(9.5), DIM());
+        ui.painter().text(Pos2::new(r.left() + 8.0 + w4 * 1.5, y1 + 26.0), Align2::CENTER_CENTER, "spectral: 1 voice, 64 partials", mono(9.5), DIM());
     } else {
-        knob_s(ui, setter, &op.uni, "UNISON", cell(x0, y1, w1), "Number of unison voices", false);
+        unison_box(ui, setter, op, st, Rect::from_min_size(Pos2::new(x0 + 2.0, y1 + 8.0), Vec2::new(w4 - 6.0, 40.0)), o);
         mdst(ModDst::Detune);
-        knob_s(ui, setter, &op.detune, "DETUNE", cell(x0 + w1, y1, w1), "Unison detune", false);
+        knob_s(ui, setter, &op.detune, "DETUNE", cell(x0 + w4, y1, w4), "Unison detune", false);
         mdst(bl_d);
-        knob_s(ui, setter, &op.blend, "BLEND", cell(x0 + w1 * 2.0, y1, w1), "Level of the outer unison voices", false);
-        knob_s(ui, setter, &op.spread, "WIDTH", cell(x0 + w1 * 3.0, y1, w1), "Stereo width of the unison voices", false);
-        enum_combo_styled(ui, setter, &op.uni_mode, &format!("unimode{o}"), Rect::from_min_size(Pos2::new(x0 + w1 * 4.0 + 2.0, y1 + 16.0), Vec2::new(w1 - 4.0, 18.0)), 9.0, true);
-        ui.painter().text(Pos2::new(x0 + w1 * 4.5, y1 + 52.0), Align2::CENTER_CENTER, "STACK", mono(9.0), DIM());
+        knob_s(ui, setter, &op.blend, "BLEND", cell(x0 + w4 * 2.0, y1, w4), "Level of the outer unison voices", false);
+    }
+    if !(sm && op.mode.value() == OscMode::Granular) {
+        mdst(pan_d);
+        knob_s(ui, setter, &op.pan, "PAN", cell(x0 + w4 * 3.0, y1, w4), "Stereo balance", true);
     }
     // ---- row 2: position / engine knobs, phase, pan, level
     mdst(pos_d);
@@ -2130,18 +2051,105 @@ fn osc_knobs(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, r: Rect, o: usi
         knob_s(ui, setter, &op.sp_shift, "SHIFT", cell(x0 + w2 * 2.0, y2, w2), "Stretch the partials apart", false);
         knob_s(ui, setter, &op.sp_eo, "EVEN/ODD", cell(x0 + w2 * 3.0, y2, w2), "Even / odd partial balance", true);
     } else {
-        knob_s(ui, setter, &op.pos, "WT POS", cell(x0, y2, w2), "Wavetable position (also drag on the display)", false);
+        knob_s(ui, setter, &op.pos, "WT POS", cell(x0, y2, w4), "Wavetable position (also drag on the display)", false);
         mdst(wrp_d);
-        knob_s(ui, setter, &op.warp, "WARP", cell(x0 + w2, y2, w2), "Warp 1 amount", false);
+        knob_s(ui, setter, &op.warp, "WARP 1", cell(x0 + w4, y2, w4), "Warp 1 amount", false);
         mdst([ModDst::AWarp2, ModDst::BWarp2, ModDst::CWarp2][o]);
-        knob_s(ui, setter, &op.warp2, "WARP 2", cell(x0 + w2 * 2.0, y2, w2), "Warp 2 amount", false);
-        knob_s(ui, setter, &op.phase, "PHASE", cell(x0 + w2 * 3.0, y2, w2), "Start phase", false);
-        knob_s(ui, setter, &op.rand, "RAND", cell(x0 + w2 * 4.0, y2, w2), "Random start phase", false);
+        knob_s(ui, setter, &op.warp2, "WARP 2", cell(x0 + w4 * 2.0, y2, w4), "Warp 2 amount", false);
+        mdst(lvl_d);
+        knob_s(ui, setter, &op.level, "LEVEL", cell(x0 + w4 * 3.0, y2, w4), "Oscillator level", false);
+        return;
     }
-    mdst(pan_d);
-    knob_s(ui, setter, &op.pan, "PAN", cell(x0 + w2 * 5.0, y2, w2), "Stereo balance", true);
+    // sample and granular: their own seven-knob row (PAN sits there for grains)
+    if op.mode.value() == OscMode::Granular {
+        mdst(pan_d);
+        knob_s(ui, setter, &op.pan, "PAN", cell(x0 + w2 * 5.0, y2, w2), "Stereo balance", true);
+    }
     mdst(lvl_d);
     knob_s(ui, setter, &op.level, "LEVEL", cell(x0 + w2 * 6.0, y2, w2), "Oscillator level", false);
+}
+
+/// The wavetable drop-down: by category, with a picture of the table under the pointer.
+/// Returns an index into the table list, or `usize::MAX` for "open the browser".
+fn table_menu(ui: &mut Ui, st: &Gui, o: usize, rect: Rect, current: &str) -> Option<usize> {
+    use crate::menus::{Group, Item};
+    let mut menu = vec![Group { name: String::new(), items: vec![Item { label: "Browse all...".into(), id: usize::MAX, on: false }] }];
+    for (i, (b, _)) in st.tables.iter().enumerate() {
+        let it = Item { label: b.name.clone(), id: i, on: b.name == current };
+        let cat = if b.user { format!("User: {}", b.cat) } else { b.cat.clone() };
+        match menu.iter_mut().find(|g| g.name == cat) {
+            Some(g) => g.items.push(it),
+            None => menu.push(Group { name: cat, items: vec![it] }),
+        }
+    }
+    let preview = |i: usize| -> Option<Vec<Vec<f32>>> {
+        match st.tables.get(i).map(|t| &t.1)? {
+            TblSrc::Lib(n) => crate::wavelib::preview(n, 6, 160),
+            TblSrc::Builtin(k) => {
+                let t = &wavetable::tables().t[*k];
+                Some((0..6).map(|f| {
+                    let mut v = vec![0.0; 160];
+                    t.display_frame(f as f32 / 5.0, &mut v);
+                    v
+                }).collect())
+            }
+            // user files are not read just for a picture
+            TblSrc::File(_) => None,
+        }
+    };
+    crate::menus::cat_menu(ui, &format!("table{o}"), rect, current, 10.5, &menu, Some(&preview))
+}
+
+/// UNISON: the voice count (drag or scroll) and the gear with everything else about the unison.
+fn unison_box(ui: &mut Ui, setter: &ParamSetter, op: &OscParams, st: &mut Gui, r: Rect, o: usize) {
+    let gear = Rect::from_min_size(Pos2::new(r.left(), r.top() + 11.0), Vec2::new(24.0, r.height() - 11.0));
+    val_box(ui, setter, &op.uni, Rect::from_min_max(Pos2::new(gear.right() + 2.0, r.top()), r.max), "UNISON", "Number of unison voices (drag)");
+    let open = st.uni_pop == Some(o);
+    let resp = ui.interact(gear, egui::Id::new(("unigear", o)), Sense::click()).on_hover_text("Unison settings: mode, width, phase");
+    {
+        let pa = ui.painter();
+        pa.rect_filled(gear, rad(3), if open || resp.hovered() { PANEL2() } else { shade(0.003) });
+        pa.rect_stroke(gear, rad(3), Stroke::new(1.0_f32, if open { ACCENT() } else { LINE() }), StrokeKind::Inside);
+        let c = gear.center();
+        let col = if open { ACCENT() } else { WHITE() };
+        pa.circle_stroke(c, 4.5, Stroke::new(2.0_f32, col));
+        for k in 0..8 {
+            let a = k as f32 * std::f32::consts::FRAC_PI_4;
+            let d = Vec2::new(a.cos(), a.sin());
+            pa.line_segment([c + d * 5.0, c + d * 8.0], Stroke::new(2.0_f32, col));
+        }
+    }
+    if resp.clicked() {
+        st.uni_pop = if open { None } else { Some(o) };
+    }
+    if !open {
+        return;
+    }
+    let names = UniMode::variants();
+    let pr = Rect::from_min_size(Pos2::new(r.left() - 2.0, r.bottom() + 4.0), Vec2::new(236.0, 34.0 + 22.0 * names.len().div_ceil(3) as f32 + 70.0));
+    let pr = if pr.bottom() > ui.ctx().screen_rect().bottom() - 4.0 { pr.translate(Vec2::new(0.0, -(pr.height() + r.height() + 8.0))) } else { pr };
+    egui::Area::new(egui::Id::new(("unipop", o))).order(egui::Order::Foreground).fixed_pos(pr.min).show(ui.ctx(), |ui| {
+        ui.allocate_exact_size(pr.size(), Sense::click());
+        ui.painter().rect_filled(pr, rad(6), PANEL2());
+        ui.painter().rect_stroke(pr, rad(6), Stroke::new(1.0_f32, MID()), StrokeKind::Inside);
+        ui.painter().text(Pos2::new(pr.left() + 10.0, pr.top() + 14.0), Align2::LEFT_CENTER, format!("UNISON  OSC {}", OSC_NAMES[o]), mono(10.5), WHITE());
+        let bw = (pr.width() - 20.0 - 8.0) / 3.0;
+        for (i, n) in names.iter().enumerate() {
+            let br = Rect::from_min_size(Pos2::new(pr.left() + 10.0 + (bw + 4.0) * (i % 3) as f32, pr.top() + 28.0 + 22.0 * (i / 3) as f32), Vec2::new(bw, 19.0));
+            if pill_tip(ui, br, n, op.uni_mode.value().to_index() == i, "How the voices are spread") {
+                set_e(setter, &op.uni_mode, <UniMode as Enum>::from_index(i));
+            }
+        }
+        let y = pr.bottom() - 68.0;
+        let kw = (pr.width() - 12.0) / 3.0;
+        knob_s(ui, setter, &op.spread, "WIDTH", cell(pr.left() + 6.0, y, kw), "Stereo width of the unison voices", false);
+        knob_s(ui, setter, &op.phase, "PHASE", cell(pr.left() + 6.0 + kw, y, kw), "Start phase", false);
+        knob_s(ui, setter, &op.rand, "RAND", cell(pr.left() + 6.0 + kw * 2.0, y, kw), "Random start phase", false);
+    });
+    let (press, at, esc) = ui.input(|i| (i.pointer.any_pressed(), i.pointer.interact_pos(), i.key_pressed(egui::Key::Escape)));
+    if esc || (press && at.is_some_and(|q| !pr.contains(q) && !gear.contains(q))) {
+        st.uni_pop = None;
+    }
 }
 
 /// Multisample mode: key map of the loaded instrument, LOAD SFZ button, loop mode.
@@ -2918,10 +2926,11 @@ fn filter_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui
 // ===================================================================== sub + noise
 
 /// SUB: a narrow module on the far left (Serum-style).
-fn sub_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, r: Rect) {
+fn sub_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, r: Rect) {
     module_bg(ui, r);
     power_btn(ui, setter, &p.sub_on, Pos2::new(r.left() + 16.0, r.top() + 15.0), "Sub oscillator on / off");
     ui.painter().text(Pos2::new(r.left() + 32.0, r.top() + 15.0), Align2::LEFT_CENTER, "SUB", mono(12.0), if p.sub_on.value() { WHITE() } else { DIM() });
+    lower::out_button(ui, setter, p, st, Rect::from_min_size(Pos2::new(r.right() - 28.0, r.top() + 5.0), Vec2::new(22.0, 20.0)), 0);
     ui.set_opacity(if p.sub_on.value() { 1.0 } else { 0.55 });
     enum_combo_sz(ui, setter, &p.sub_wave, "sub_wave", Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 38.0), Vec2::new(r.width() - 16.0, 22.0)), 10.5);
     let hw = (r.width() - 16.0) / 2.0;
@@ -2935,8 +2944,9 @@ fn sub_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, r: Rect) {
 /// NOISE: a narrow module under the sub.
 fn noise_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, r: Rect) {
     module_bg(ui, r);
-    let on = p.noise_type.value() != NoiseType::None;
-    ui.painter().circle_filled(Pos2::new(r.left() + 16.0, r.top() + 15.0), 4.0, if on { ACCENT() } else { shade(0.236) });
+    let on = p.noise_on.value() && p.noise_type.value() != NoiseType::None;
+    lower::noise_power(ui, setter, p, Pos2::new(r.left() + 16.0, r.top() + 15.0), on);
+    lower::out_button(ui, setter, p, st, Rect::from_min_size(Pos2::new(r.right() - 28.0, r.top() + 5.0), Vec2::new(22.0, 20.0)), 4);
     ui.painter().text(Pos2::new(r.left() + 28.0, r.top() + 15.0), Align2::LEFT_CENTER, "NOISE", mono(12.0), if on { WHITE() } else { DIM() });
     noise_combo(ui, setter, &p.noise_type, "noise_type", Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 38.0), Vec2::new(r.width() - 16.0, 22.0)));
     let is_sample = p.noise_type.value() == NoiseType::Sample;
@@ -3207,60 +3217,6 @@ fn mod_tab_chip(ui: &mut Ui, p: &SynthParams, rr: Rect, label: &str, src: ModSrc
     resp.clicked()
 }
 
-/// ENV module: tabs ENV 1-4, the curve, A H D S R and the slopes in one row.
-fn env_module(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, r: Rect, now: f64) {
-    module_bg(ui, r);
-    let tabs = [ModSrc::Env1, ModSrc::Env2, ModSrc::Env3, ModSrc::Env4];
-    let tw = 62.0;
-    for (k, src) in tabs.iter().enumerate() {
-        let tr = Rect::from_min_size(Pos2::new(r.left() + 6.0 + k as f32 * (tw + 2.0), r.top() + 6.0), Vec2::new(tw, 24.0));
-        if mod_tab_chip(ui, p, tr, &format!("ENV {}", k + 1), *src, st.env_tab == k, ACCENT(), if k == 0 { "Envelope 1: the volume of every note" } else { "Envelope" }) {
-            st.env_tab = k;
-        }
-    }
-    let i = st.env_tab.min(3);
-    let c = Rect::from_min_max(Pos2::new(r.left() + 4.0, r.top() + 40.0), Pos2::new(r.right() - 4.0, r.bottom() - 4.0));
-    env_big(ui, setter, p, st, c, i, now);
-}
-
-/// LFO module: tabs LFO 1-8 and the editor of the shown one.
-fn lfo_module(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, meters: &Meters, st: &mut Gui, r: Rect) {
-    module_bg(ui, r);
-    let tw = ((r.width() - 12.0) / 8.0 - 2.0).min(66.0);
-    for k in 0..8 {
-        let tr = Rect::from_min_size(Pos2::new(r.left() + 6.0 + k as f32 * (tw + 2.0), r.top() + 6.0), Vec2::new(tw, 24.0));
-        if mod_tab_chip(ui, p, tr, &format!("LFO {}", k + 1), lfo_src(k), st.lfo_tab == k, MODC(), "LFO") {
-            st.lfo_tab = k;
-        }
-    }
-    let c = Rect::from_min_max(Pos2::new(r.left() + 6.0, r.top() + 46.0), Pos2::new(r.right() - 6.0, r.bottom() - 6.0));
-    lfo_cards(ui, setter, p, shared, meters, st, c, vec![st.lfo_tab.min(7)]);
-}
-
-/// VOICING module: poly / mono / legato, voices, portamento, bend, tune; the low end and the
-/// output spectrum.
-fn voicing_module(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, r: Rect) {
-    module_bg(ui, r);
-    let pa = ui.painter().clone();
-    pa.text(Pos2::new(r.left() + 12.0, r.top() + 15.0), Align2::LEFT_CENTER, "VOICING", mono(12.0), WHITE());
-    let modes = [(VoiceMode::Poly, "POLY", "Every note its own voice"), (VoiceMode::Mono, "MONO", "One voice; a new note restarts the envelopes"), (VoiceMode::Legato, "LEGATO", "One voice; tied notes only change the pitch")];
-    let bw = (r.width() - 24.0) / 3.0;
-    for (k, (m, n, tip)) in modes.iter().enumerate() {
-        if pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 8.0 + k as f32 * (bw + 4.0), r.top() + 38.0), Vec2::new(bw, 22.0)), n, p.vmode.value() == *m, tip) {
-            set_e(setter, &p.vmode, *m);
-        }
-    }
-    let kw = (r.width() - 16.0) / 4.0;
-    let ky = r.top() + 66.0;
-    knob_s(ui, setter, &p.poly, "VOICES", cell(r.left() + 8.0, ky, kw), "Maximum number of simultaneous notes", false);
-    knob_s(ui, setter, &p.glide, "PORTA", cell(r.left() + 8.0 + kw, ky, kw), "Portamento (glide) time", false);
-    knob_s(ui, setter, &p.bend, "BEND", cell(r.left() + 8.0 + kw * 2.0, ky, kw), "Pitch-bend range in semitones", false);
-    knob_s(ui, setter, &p.tune, "TUNE", cell(r.left() + 8.0 + kw * 3.0, ky, kw), "Master tune in cents", true);
-    pa.hline(r.left() + 10.0..=r.right() - 10.0, r.top() + 138.0, Stroke::new(1.0_f32, LINE()));
-    let out = Rect::from_min_max(Pos2::new(r.left() + 4.0, r.top() + 142.0), Pos2::new(r.right() - 4.0, r.bottom() - 4.0));
-    out_panel(ui, setter, p, st, out);
-}
-
 #[allow(dead_code)]
 /// SOUND page, bottom: the modulators as tabs (ENV 1-4, LFO 1-8) with one big editor, and the
 /// output / low-end panel next to it.
@@ -3491,7 +3447,7 @@ fn clip_tab(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, meters: &Meters,
                 ui.painter().rect_filled(rr, CornerRadius::ZERO, WHITE());
             }
         }
-        let lresp = ui.interact(lr, egui::Id::new("clip_lane"), Sense::click_and_drag()).on_hover_text("Automation lane: drag up/down on a step to set a value. Right-click a step resets it.\nDrag the LANE chip (bottom strip) onto any knob to send it to any knob. Plays together with the clip.");
+        let lresp = ui.interact(lr, egui::Id::new("clip_lane"), Sense::click_and_drag()).on_hover_text("Automation lane: drag up/down on a step to set a value. Right-click a step resets it.\nDrag the LANE chip (under the macros) onto any knob. Plays together with the clip.");
         if let Some(pt) = lresp.interact_pointer_pos() {
             let k = ((pt.x - gx) / cw).floor() as i32;
             if k >= 0 && (k as usize) < steps {
@@ -3606,113 +3562,133 @@ fn clip_tab(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, meters: &Meters,
 // ===================================================================== settings tab
 
 fn settings_tab(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, meters: &Meters, st: &mut Gui, c: Rect) {
-    let head = |ui: &mut Ui, x: f32, t: &str| {
-        ui.painter().text(Pos2::new(x, c.top() + 6.0), Align2::LEFT_CENTER, t, mono(10.5), WHITE());
-    };
-    // three quiet cards: sound & tuning | MIDI / play | bindings
-    for (cx, cwid, chh) in [(c.left() - 6.0, 436.0, 500.0), (c.left() + 440.0, 312.0, 500.0), (c.left() + 760.0, c.width() - 760.0 + 6.0, 500.0)] {
-        let r = Rect::from_min_size(Pos2::new(cx, c.top() - 8.0), Vec2::new(cwid, chh));
-        ui.painter().rect_filled(r, rad(7), shade(0.005));
+    let card = |ui: &mut Ui, r: Rect, title: &str| {
+        ui.painter().rect_filled(r, rad(7), shade(0.012));
         ui.painter().rect_stroke(r, rad(7), Stroke::new(1.0_f32, shade(0.085)), StrokeKind::Inside);
-    }
+        ui.painter().text(Pos2::new(r.left() + 16.0, r.top() + 18.0), Align2::LEFT_CENTER, title, mono(12.0), WHITE());
+        ui.painter().hline(r.left() + 12.0..=r.right() - 12.0, r.top() + 34.0, Stroke::new(1.0_f32, LINE()));
+    };
+    let label = |ui: &mut Ui, x: f32, y: f32, t: &str| {
+        ui.painter().text(Pos2::new(x, y), Align2::LEFT_CENTER, t, mono(10.0), DIM());
+    };
+    let note = |ui: &mut Ui, x: f32, y: f32, t: &str| {
+        ui.painter().text(Pos2::new(x, y), Align2::LEFT_TOP, t, mono(9.5), DIM());
+    };
+    const KEYS: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+    // three cards on top, two under them
+    let gap = 10.0;
+    let cw = (c.width() - gap * 2.0) / 3.0;
+    let (h1, h2) = (318.0, c.height() - 318.0 - gap);
+    let r1 = |k: usize| Rect::from_min_size(Pos2::new(c.left() + (cw + gap) * k as f32, c.top()), Vec2::new(cw, h1));
+    let y2 = c.top() + h1 + gap;
+    let midi = Rect::from_min_size(Pos2::new(c.left(), y2), Vec2::new(cw, h2));
+    let binds = Rect::from_min_max(Pos2::new(midi.right() + gap, y2), Pos2::new(c.right(), y2 + h2));
+
     // ---------------- tuning
-    let x0 = c.left() + 8.0;
-    head(ui, x0, "TUNING");
-    knob_s(ui, setter, &p.a4, "A4 (Hz)", cell(x0, c.top() + 22.0, 74.0), "Reference pitch of A4: 440 Hz is standard, 432 Hz for \"Verdi tuning\"", false);
-    knob_s(ui, setter, &p.tune, "FINE (ct)", cell(x0 + 78.0, c.top() + 22.0, 74.0), "Master fine tune in cents (same as TUNE in the bottom strip)", true);
+    let r = r1(0);
+    card(ui, r, "TUNING");
+    let (x0, y0) = (r.left() + 16.0, r.top() + 44.0);
+    knob_s(ui, setter, &p.a4, "A4 (Hz)", cell(x0, y0, 84.0), "Reference pitch of A4: 440 Hz is standard", false);
+    knob_s(ui, setter, &p.tune, "FINE (ct)", cell(x0 + 92.0, y0, 84.0), "Master fine tune in cents", true);
     for (k, hz) in [432.0f32, 440.0, 442.0, 444.0].iter().enumerate() {
-        if pill_tip(ui, Rect::from_min_size(Pos2::new(x0 + 164.0 + 48.0 * (k % 2) as f32, c.top() + 26.0 + 26.0 * (k / 2) as f32), Vec2::new(44.0, 22.0)), &format!("{hz:.0}"), (p.a4.value() - hz).abs() < 0.05, "Set the A4 reference") {
+        if pill_tip(ui, Rect::from_min_size(Pos2::new(x0 + 200.0 + 58.0 * (k % 2) as f32, y0 + 6.0 + 28.0 * (k / 2) as f32), Vec2::new(54.0, 24.0)), &format!("{hz:.0}"), (p.a4.value() - hz).abs() < 0.05, "Set the A4 reference") {
             set_f(setter, &p.a4, *hz);
         }
     }
-    ui.painter().text(Pos2::new(x0, c.top() + 100.0), Align2::LEFT_CENTER, "SCALE", mono(9.5), DIM());
-    enum_combo(ui, setter, &p.tuning, "tuning_scale", Rect::from_min_size(Pos2::new(x0 + 48.0, c.top() + 88.0), Vec2::new(170.0, 24.0)));
-    ui.painter().text(Pos2::new(x0, c.top() + 128.0), Align2::LEFT_CENTER, "ROOT", mono(9.5), DIM());
-    for (k, nm) in ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"].iter().enumerate() {
-        if pill(ui, Rect::from_min_size(Pos2::new(x0 + 48.0 + 26.0 * k as f32, c.top() + 117.0), Vec2::new(24.0, 22.0)), nm, p.tun_root.value() == k as i32) {
+    label(ui, x0, y0 + 88.0, "TEMPERAMENT");
+    enum_combo(ui, setter, &p.tuning, "tuning_scale", Rect::from_min_size(Pos2::new(x0 + 100.0, y0 + 76.0), Vec2::new(220.0, 24.0)));
+    let kw = (r.width() - 32.0) / 12.0;
+    for (k, nm) in KEYS.iter().enumerate() {
+        if pill(ui, Rect::from_min_size(Pos2::new(x0 + kw * k as f32, y0 + 112.0), Vec2::new(kw - 2.0, 22.0)), nm, p.tun_root.value() == k as i32) {
             set_i(setter, &p.tun_root, k as i32);
         }
     }
     // deviation bars (cents vs equal temperament)
     let dev = p.tuning.value().cents();
-    let br = Rect::from_min_size(Pos2::new(x0 + 48.0, c.top() + 146.0), Vec2::new(312.0, 70.0));
+    let br = Rect::from_min_size(Pos2::new(x0, y0 + 144.0), Vec2::new(r.width() - 32.0, 96.0));
     dark_box(ui, br);
     for k in 0..12 {
-        let bx = br.left() + 6.0 + 25.0 * k as f32;
+        let bx = br.left() + kw * k as f32;
         let v = (dev[k] / 25.0).clamp(-1.0, 1.0);
         let mid = br.center().y;
-        let h = (br.height() * 0.42) * v;
-        ui.painter().rect_filled(Rect::from_min_max(Pos2::new(bx, mid.min(mid - h)), Pos2::new(bx + 18.0, mid.max(mid - h) + 1.0)), rad(2), WHITE());
-        ui.painter().text(Pos2::new(bx + 9.0, br.bottom() - 7.0), Align2::CENTER_CENTER, format!("{:+.0}", dev[k]), mono(7.5), DIM());
+        let h = (br.height() * 0.38) * v;
+        ui.painter().rect_filled(Rect::from_min_max(Pos2::new(bx + 6.0, mid.min(mid - h)), Pos2::new(bx + kw - 6.0, mid.max(mid - h) + 1.0)), rad(2), ACCENT());
+        ui.painter().text(Pos2::new(bx + kw * 0.5, br.bottom() - 9.0), Align2::CENTER_CENTER, format!("{:+.0}", dev[k]), mono(8.5), DIM());
     }
-    ui.painter().text(Pos2::new(x0, c.top() + 180.0), Align2::LEFT_CENTER, "cents vs.", mono(8.5), DIM());
-    ui.painter().text(Pos2::new(x0, c.top() + 192.0), Align2::LEFT_CENTER, "12-TET", mono(8.5), DIM());
-    // ---------------- MIDI / performance
-    let x1 = c.left() + 452.0;
-    head(ui, x1, "MIDI / PLAY");
-    ui.painter().text(Pos2::new(x1, c.top() + 40.0), Align2::LEFT_CENTER, "CHANNEL", mono(9.5), DIM());
-    spinner(ui, setter, &p.midi_ch, Rect::from_min_size(Pos2::new(x1 + 66.0, c.top() + 29.0), Vec2::new(54.0, 22.0)), "midi_ch", "MIDI channel to listen to (0 = all channels)");
-    ui.painter().text(Pos2::new(x1 + 130.0, c.top() + 40.0), Align2::LEFT_CENTER, if p.midi_ch.value() == 0 { "OMNI" } else { "" }, mono(9.5), WHITE());
-    knob_s(ui, setter, &p.vel_curve, "VEL CURVE", cell(x1, c.top() + 62.0, 78.0), "Velocity response: negative = you have to hit harder, positive = soft playing is already loud", true);
-    knob_s(ui, setter, &p.bend, "BEND RANGE", cell(x1 + 80.0, c.top() + 62.0, 78.0), "Pitch-bend range in semitones", false);
-    knob_s(ui, setter, &p.glide, "GLIDE", cell(x1 + 160.0, c.top() + 62.0, 78.0), "Portamento time", false);
-    {
-        let on = p.midi_out.value();
-        if pill_tip(ui, Rect::from_min_size(Pos2::new(x1, c.top() + 132.0), Vec2::new(110.0, 24.0)), if on { "MIDI OUT ON" } else { "MIDI OUT OFF" }, on, "Send the notes made by the arpeggiator and the clip sequencer to the host as MIDI, so they can drive another instrument.") {
-            set_b(setter, &p.midi_out, !on);
-        }
-    }
-    {
-        let on = p.show_wheels.value();
-        if pill_tip(ui, Rect::from_min_size(Pos2::new(x1 + 120.0, c.top() + 132.0), Vec2::new(150.0, 24.0)), if on { "WHEELS: SHOWN" } else { "WHEELS: HIDDEN" }, on, "Show the on-screen OCT / SEMI spinners and pitch / mod wheels left of the keyboard. Off = the keyboard gets the full width (your MIDI keyboard has its own).") {
-            set_b(setter, &p.show_wheels, !on);
-        }
-        ui.painter().text(Pos2::new(x1, c.top() + 208.0), Align2::LEFT_CENTER, "KEYBOARD", mono(9.5), DIM());
-        ui.painter().text(Pos2::new(x1 + 74.0, c.top() + 208.0), Align2::LEFT_CENTER, "OCT", mono(9.5), DIM());
-        spinner(ui, setter, &p.kb_octave, Rect::from_min_size(Pos2::new(x1 + 104.0, c.top() + 197.0), Vec2::new(54.0, 22.0)), "kb_oct_s", "Keyboard octave shift (affects MIDI input and the on-screen keys)");
-        ui.painter().text(Pos2::new(x1 + 172.0, c.top() + 208.0), Align2::LEFT_CENTER, "SEMI", mono(9.5), DIM());
-        spinner(ui, setter, &p.kb_transpose, Rect::from_min_size(Pos2::new(x1 + 206.0, c.top() + 197.0), Vec2::new(54.0, 22.0)), "kb_semi_s", "Transpose in semitones (affects MIDI input and the on-screen keys)");
-    }
-    // ---------------- sound quality
-    let qt = c.top() + 360.0;
-    ui.painter().text(Pos2::new(x0, qt - 6.0), Align2::LEFT_CENTER, "SOUND QUALITY", mono(10.5), WHITE());
-    ui.painter().text(Pos2::new(x0, qt + 22.0), Align2::LEFT_CENTER, "OSC OVERSAMPLING", mono(9.5), DIM());
-    enum_combo(ui, setter, &p.quality, "osc_quality", Rect::from_min_size(Pos2::new(x0 + 140.0, qt + 10.0), Vec2::new(190.0, 24.0)));
-    ui.painter().text(
-        Pos2::new(x0, qt + 46.0),
-        Align2::LEFT_TOP,
-        "Warps that make new harmonics (FM, sync, fold, bend)\nalias unless the oscillator runs faster internally.\nAUTO: x2 for light warps, x4 for FM / sync / fold.\nMAX (x8) is for rendering. Every step doubles the\noscillator cost; filter and effects are not affected.",
-        mono(8.5),
-        DIM(),
-    );
-    // key lock
-    let kt = c.top() + 250.0;
-    ui.painter().text(Pos2::new(x0, kt - 14.0), Align2::LEFT_CENTER, "KEY LOCK", mono(10.5), WHITE());
-    ui.painter().text(Pos2::new(x0, kt + 11.0), Align2::LEFT_CENTER, "SCALE", mono(9.5), DIM());
-    enum_combo(ui, setter, &p.key_scale, "key_scale", Rect::from_min_size(Pos2::new(x0 + 48.0, kt), Vec2::new(170.0, 24.0)));
-    ui.painter().text(Pos2::new(x0, kt + 40.0), Align2::LEFT_CENTER, "ROOT", mono(9.5), DIM());
-    for (k, nm) in ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"].iter().enumerate() {
-        if pill(ui, Rect::from_min_size(Pos2::new(x0 + 48.0 + 26.0 * k as f32, kt + 29.0), Vec2::new(24.0, 22.0)), nm, p.key_root.value() == k as i32) {
+    label(ui, x0, br.bottom() + 12.0, "cents away from equal temperament, per key");
+
+    // ---------------- key lock
+    let r = r1(1);
+    card(ui, r, "KEY LOCK");
+    let (x0, y0) = (r.left() + 16.0, r.top() + 44.0);
+    label(ui, x0, y0 + 12.0, "SCALE");
+    enum_combo(ui, setter, &p.key_scale, "key_scale", Rect::from_min_size(Pos2::new(x0 + 60.0, y0), Vec2::new(240.0, 24.0)));
+    label(ui, x0, y0 + 46.0, "ROOT");
+    let kw = (r.width() - 32.0) / 12.0;
+    for (k, nm) in KEYS.iter().enumerate() {
+        if pill(ui, Rect::from_min_size(Pos2::new(x0 + kw * k as f32, y0 + 58.0), Vec2::new(kw - 2.0, 24.0)), nm, p.key_root.value() == k as i32) {
             set_i(setter, &p.key_root, k as i32);
         }
     }
-    ui.painter().text(Pos2::new(x0, kt + 66.0), Align2::LEFT_TOP, "Key lock moves every incoming note to the nearest note of the scale,\nso wrong keys can not happen (also feeds the arpeggiator and clips).", mono(8.5), DIM());
-    ui.painter().text(Pos2::new(x1, c.top() + 232.0), Align2::LEFT_TOP, "Transpose / octave: the OCT and SEMI spinners above.\nMod wheel = CC1, sustain = CC64; aftertouch and\npitch bend are always on.\nCtrl+Z / Ctrl+Y: undo / redo.\nRight-click a modulated knob: list of its sources\n(amount, bipolar, remove each one).\nMIDI-learnable: every knob, slider and the OCT / SEMI\nspinners (switch on MIDI LEARN, click it, move a CC).", mono(8.5), DIM());
+    // one octave that shows which notes the lock lets through
+    let keys = Rect::from_min_size(Pos2::new(x0, y0 + 96.0), Vec2::new(r.width() - 32.0, 110.0));
+    let scale = p.key_scale.value();
+    let root = p.key_root.value();
+    let ww = keys.width() / 7.0;
+    let pa = ui.painter().clone();
+    let paint = |n: i32, kr: Rect, base: Color32| {
+        let inside = scale.quantize(60 + n as u8, root) == 60 + n as u8;
+        pa.rect_filled(kr, rad(3), if inside { base } else { mix(base, shade(0.18), 0.75) });
+        if inside && scale != ScaleType::Off {
+            pa.circle_filled(Pos2::new(kr.center().x, kr.bottom() - 10.0), 3.5, ACCENT());
+        }
+    };
+    for (i, n) in [0, 2, 4, 5, 7, 9, 11].iter().enumerate() {
+        paint(*n, Rect::from_min_size(Pos2::new(keys.left() + ww * i as f32 + 1.0, keys.top()), Vec2::new(ww - 2.0, keys.height())), shade(0.80));
+    }
+    for (n, at) in [(1, 1.0f32), (3, 2.0), (6, 4.0), (8, 5.0), (10, 6.0)] {
+        paint(n, Rect::from_min_size(Pos2::new(keys.left() + ww * at - ww * 0.3, keys.top()), Vec2::new(ww * 0.6, keys.height() * 0.6)), shade(0.02));
+    }
+    note(ui, x0, keys.bottom() + 10.0, "Every incoming note moves to the nearest note of the scale\n(the arpeggiator and clips follow it too).");
+
+    // ---------------- sound quality and hints
+    let r = r1(2);
+    card(ui, r, "SOUND QUALITY");
+    let (x0, y0) = (r.left() + 16.0, r.top() + 44.0);
+    label(ui, x0, y0 + 12.0, "OSC OVERSAMPLING");
+    enum_combo(ui, setter, &p.quality, "osc_quality", Rect::from_min_size(Pos2::new(x0 + 140.0, y0), Vec2::new(220.0, 24.0)));
+    note(ui, x0, y0 + 38.0, "Warps that make new harmonics (FM, sync, fold, bend)\nalias unless the oscillator runs faster internally.\nAUTO: x2 for light warps, x4 for FM / sync / fold.\nMAX (x8) is for rendering; each step doubles the cost.");
+    ui.painter().text(Pos2::new(x0, y0 + 126.0), Align2::LEFT_CENTER, "HANDY", mono(10.5), WHITE());
+    note(ui, x0, y0 + 142.0, "Ctrl+Z / Ctrl+Y: undo and redo.\nRight-click a knob: its modulation sources.\nDouble-click a knob: back to default.\nShift+drag: fine adjustment.");
+
+    // ---------------- MIDI
+    card(ui, midi, "MIDI / PLAY");
+    let (x0, y0) = (midi.left() + 16.0, midi.top() + 44.0);
+    label(ui, x0, y0 + 12.0, "CHANNEL");
+    spinner(ui, setter, &p.midi_ch, Rect::from_min_size(Pos2::new(x0 + 70.0, y0 + 1.0), Vec2::new(58.0, 22.0)), "midi_ch", "MIDI channel to listen to (0 = all channels)");
+    ui.painter().text(Pos2::new(x0 + 138.0, y0 + 12.0), Align2::LEFT_CENTER, if p.midi_ch.value() == 0 { "all channels" } else { "" }, mono(10.0), WHITE());
+    knob_s(ui, setter, &p.vel_curve, "VEL CURVE", cell(x0, y0 + 38.0, 84.0), "Velocity response: negative = you have to hit harder, positive = soft playing is already loud", true);
+    let on = p.midi_out.value();
+    if pill_tip(ui, Rect::from_min_size(Pos2::new(x0 + 110.0, y0 + 54.0), Vec2::new(150.0, 26.0)), if on { "MIDI OUT ON" } else { "MIDI OUT OFF" }, on, "Send the notes made by the arpeggiator and the clip sequencer to the host as MIDI.") {
+        set_b(setter, &p.midi_out, !on);
+    }
+    note(ui, x0, y0 + 122.0, "Mod wheel = CC1, sustain = CC64;\naftertouch and pitch bend are always on.\nBend range and portamento are beside the keyboard.");
+
     // ---------------- MIDI bindings list
-    let x2 = c.left() + 772.0;
-    head(ui, x2, "MIDI BINDINGS (learned CCs)");
+    card(ui, binds, "MIDI BINDINGS (learned controllers)");
+    let x2 = binds.left() + 16.0;
     let txt = p.cc_map.lock().map(|g| g.clone()).unwrap_or_default();
     let entries: Vec<(u8, String)> = txt.split(';').filter_map(|s| s.split_once('=').and_then(|(c, id)| c.trim().parse::<u8>().ok().map(|c| (c, id.trim().to_string())))).collect();
     if st.pmap.is_empty() {
         st.pmap = p.param_map().into_iter().map(|(id, ptr, _)| (id, ptr)).collect();
     }
     if entries.is_empty() {
-        ui.painter().text(Pos2::new(x2, c.top() + 40.0), Align2::LEFT_TOP, "Nothing bound yet.\nSwitch on MIDI LEARN in the header, click a knob,\nthen move a control on your keyboard.", mono(9.0), DIM());
+        ui.painter().text(Pos2::new(x2, y2 + 44.0), Align2::LEFT_TOP, "Nothing bound yet.\nSwitch on MIDI LEARN in the header, click a knob,\nthen move a control on your keyboard.", mono(9.0), DIM());
     }
     let mut remove: Option<String> = None;
-    for (k, (cc, id)) in entries.iter().take(28).enumerate() {
-        let (colx, row) = (x2 + 340.0 * (k / 14) as f32, k % 14);
-        let y = c.top() + 24.0 + 21.0 * row as f32;
+    for (k, (cc, id)) in entries.iter().take(24).enumerate() {
+        let (colx, row) = (x2 + 340.0 * (k / 12) as f32, k % 12);
+        let y = y2 + 34.0 + 21.0 * row as f32;
         let name = st.pmap.iter().find(|(pid, _)| pid == id).map(|(_, ptr)| unsafe { ptr.name().to_string() }).unwrap_or_else(|| id.clone());
         let name: String = if name.chars().count() > 30 { name.chars().take(29).collect::<String>() + "~" } else { name };
         ui.painter().text(Pos2::new(colx, y + 9.0), Align2::LEFT_CENTER, format!("CC {cc:<3} -> {name}"), mono(9.5), WHITE());
@@ -3720,8 +3696,8 @@ fn settings_tab(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, meters: &Met
             remove = Some(id.clone());
         }
     }
-    if entries.len() > 28 {
-        ui.painter().text(Pos2::new(x2, c.top() + 24.0 + 21.0 * 14.0 + 8.0), Align2::LEFT_CENTER, format!("+ {} more (CLEAR in the header removes all)", entries.len() - 28), mono(9.0), DIM());
+    if entries.len() > 24 {
+        ui.painter().text(Pos2::new(x2, y2 + 34.0 + 21.0 * 12.0 + 8.0), Align2::LEFT_CENTER, format!("+ {} more (CLEAR in the header removes all)", entries.len() - 24), mono(9.0), DIM());
     }
     if let Some(id) = remove {
         let rest: Vec<String> = entries.iter().filter(|(_, i)| *i != id).map(|(c, i)| format!("{c}={i}")).collect();
@@ -3780,21 +3756,9 @@ fn lfo_tab(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, 
 }
 
 /// LFO cards side by side in `c` (one card fills the whole width).
-fn lfo_cards(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, meters: &Meters, st: &mut Gui, c: Rect, idx: Vec<usize>) {
-    let cnt = idx.len().max(1) as f32;
-    let wo = (c.width() - 10.0 * (cnt - 1.0)) / cnt;
-    for (slot, i) in idx.into_iter().enumerate() {
-        let l = &p.lfo[i];
-        let xo = c.left() + (wo + 10.0) * slot as f32;
-        // every LFO sits on its own quiet card, with 8 px of air inside
-        let (x, w) = (xo + 8.0, wo - 16.0);
-        let lnow = ui.input(|i| i.time);
-        let card = Rect::from_min_max(Pos2::new(xo, c.top() - 6.0), Pos2::new(xo + wo, c.top() + 278.0));
-        ui.painter().rect_filled(card, rad(6), shade(0.018));
-        ui.painter().rect_stroke(card, rad(6), Stroke::new(1.0_f32, shade(0.085)), StrokeKind::Inside);
-        source_chip(ui, setter, p, st, Rect::from_min_size(Pos2::new(x, c.top() - 1.0), Vec2::new(48.0, 24.0)), &format!("LFO {}", i + 1), lfo_src(i), "Drag this onto any knob", lnow);
-        enum_combo(ui, setter, &l.shape, &format!("lfoshape{i}"), Rect::from_min_size(Pos2::new(x + 52.0, c.top() - 1.0), Vec2::new(w - 52.0, 24.0)));
-        let d = Rect::from_min_size(Pos2::new(x, c.top() + 28.0), Vec2::new(w, 92.0));
+/// The shape of one LFO with its live position; a Custom shape is drawn here with the mouse.
+fn lfo_curve(ui: &mut Ui, p: &SynthParams, shared: &Shared, meters: &Meters, st: &mut Gui, i: usize, d: Rect) {
+    let l = &p.lfo[i];
         let shape = l.shape.value();
         let curve = shared.lfo[i].get();
         if shape == LfoShape::Custom {
@@ -3912,6 +3876,23 @@ fn lfo_cards(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared
                 shared.lfo[i].set(Some(Arc::new(cv)));
             }
         }
+}
+
+fn lfo_cards(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, meters: &Meters, st: &mut Gui, c: Rect, idx: Vec<usize>) {
+    let cnt = idx.len().max(1) as f32;
+    let wo = (c.width() - 10.0 * (cnt - 1.0)) / cnt;
+    for (slot, i) in idx.into_iter().enumerate() {
+        let l = &p.lfo[i];
+        let xo = c.left() + (wo + 10.0) * slot as f32;
+        // every LFO sits on its own quiet card, with 8 px of air inside
+        let (x, w) = (xo + 8.0, wo - 16.0);
+        let lnow = ui.input(|i| i.time);
+        let card = Rect::from_min_max(Pos2::new(xo, c.top() - 6.0), Pos2::new(xo + wo, c.top() + 278.0));
+        ui.painter().rect_filled(card, rad(6), shade(0.018));
+        ui.painter().rect_stroke(card, rad(6), Stroke::new(1.0_f32, shade(0.085)), StrokeKind::Inside);
+        source_chip(ui, setter, p, st, Rect::from_min_size(Pos2::new(x, c.top() - 1.0), Vec2::new(48.0, 24.0)), &format!("LFO {}", i + 1), lfo_src(i), "Drag this onto any knob", lnow);
+        crate::menus::enum_menu(ui, setter, &l.shape, &format!("lfoshape{i}"), Rect::from_min_size(Pos2::new(x + 52.0, c.top() - 1.0), Vec2::new(w - 52.0, 24.0)), 12.0, crate::menus::lfo_cat);
+        lfo_curve(ui, p, shared, meters, st, i, Rect::from_min_size(Pos2::new(x, c.top() + 28.0), Vec2::new(w, 92.0)));
         let ky = c.top() + 128.0;
         let kw = w / 3.0;
         if l.sync.value() {
@@ -3927,8 +3908,11 @@ fn lfo_cards(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared
         knob_s(ui, setter, &l.phase, "PHASE", cell(x + kw, ky2, kw), "Start phase of the LFO", false);
         let pw = kw - 2.0;
         let px = x + kw * 2.0 + 1.0;
-        if pill_tip(ui, Rect::from_min_size(Pos2::new(px, ky2 + 4.0), Vec2::new(pw, 18.0)), "SYNC", l.sync.value(), "Lock the rate to the host tempo") {
+        if pill_tip(ui, Rect::from_min_size(Pos2::new(px, ky2 + 4.0), Vec2::new(pw * 0.5 - 1.0, 18.0)), "SYNC", l.sync.value(), "Lock the rate to the host tempo") {
             set_b(setter, &l.sync, !l.sync.value());
+        }
+        if pill_tip(ui, Rect::from_min_size(Pos2::new(px + pw * 0.5 + 1.0, ky2 + 4.0), Vec2::new(pw * 0.5 - 1.0, 18.0)), "HOST", l.host.value(), "Anchor: the LFO follows the song position, so the song sounds the same from any place (overrides TRIG while playing)") {
+            set_b(setter, &l.host, !l.host.value());
         }
         if pill_tip(ui, Rect::from_min_size(Pos2::new(px, ky2 + 24.0), Vec2::new(pw, 18.0)), "TRIG", l.trig.value(), "Restart the LFO on every note (off = free running, shared by all notes)") {
             set_b(setter, &l.trig, !l.trig.value());
@@ -3941,7 +3925,9 @@ fn lfo_cards(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared
 
 // ===================================================================== MATRIX tab
 
-fn matrix_tab(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, c: Rect) {
+fn matrix_tab(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, meters: &Meters, st: &mut Gui, c: Rect) {
+    let live = meters.live_sources();
+    ui.ctx().request_repaint();
     let hy = c.top() + 4.0;
     let _ = &st;
     let colw = (c.width() - 24.0) / 2.0;
@@ -3967,16 +3953,25 @@ fn matrix_tab(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, 
         if pill_tip(ui, Rect::from_min_size(Pos2::new(c.left(), y + 1.0), Vec2::new(24.0, 21.0)), &format!("{}", i + 1), s.on.value(), "Slot on / bypassed (click to toggle). Bypassed slots keep their settings but make no sound change.") {
             set_b(setter, &s.on, !s.on.value());
         }
-        enum_combo(ui, setter, &s.src, &format!("msrc{i}"), Rect::from_min_size(Pos2::new(c.left() + 26.0, y), Vec2::new(116.0, 23.0)));
+        crate::menus::enum_menu(ui, setter, &s.src, &format!("msrc{i}"), Rect::from_min_size(Pos2::new(c.left() + 26.0, y), Vec2::new(116.0, 23.0)), 12.0, crate::menus::src_cat);
         ui.painter().text(Pos2::new(c.left() + 154.0, y + 12.0), Align2::CENTER_CENTER, "->", mono(11.0), if active { WHITE() } else { DIM() });
-        enum_combo(ui, setter, &s.dst, &format!("mdst{i}"), Rect::from_min_size(Pos2::new(c.left() + 168.0, y), Vec2::new(150.0, 23.0)));
+        crate::menus::enum_menu(ui, setter, &s.dst, &format!("mdst{i}"), Rect::from_min_size(Pos2::new(c.left() + 168.0, y), Vec2::new(150.0, 23.0)), 12.0, crate::menus::dst_cat);
         h_slider(ui, setter, &s.amount, Rect::from_min_size(Pos2::new(c.left() + 328.0, y + 5.0), Vec2::new(70.0, 14.0)), &format!("mamt{i}"), true, "Modulation amount (double-click to reset)");
+        if active && s.on.value() {
+            // live output of this route, under the amount slider (centre = no change)
+            let v = (live[s.src.value() as usize] * s.amount.value()).clamp(-1.0, 1.0);
+            let tr = Rect::from_min_size(Pos2::new(c.left() + 328.0, y + 21.0), Vec2::new(70.0, 3.0));
+            ui.painter().rect_filled(tr, rad(1), shade(0.06));
+            let (a, b) = (tr.center().x, tr.center().x + v * 35.0);
+            ui.painter().rect_filled(Rect::from_min_max(Pos2::new(a.min(b), tr.top()), Pos2::new(a.max(b), tr.bottom())), rad(1), ACCENT());
+            ui.painter().circle_filled(Pos2::new(c.left() - 1.0, y + 12.0), 1.5 + 2.0 * v.abs(), ACCENT());
+        }
         ui.painter().text(Pos2::new(c.left() + 404.0, y + 12.0), Align2::LEFT_CENTER, format!("{:+.0}%", s.amount.value() * 100.0), mono(9.5), if active { WHITE() } else { DIM() });
         h_slider(ui, setter, &s.curve, Rect::from_min_size(Pos2::new(c.left() + 448.0, y + 5.0), Vec2::new(60.0, 14.0)), &format!("mcur{i}"), true, "Response curve: left = fast start, right = slow start (double-click to reset)");
         if pill_tip(ui, Rect::from_min_size(Pos2::new(c.left() + 518.0, y + 1.0), Vec2::new(30.0, 21.0)), "UNI", s.uni.value(), "Unipolar: the source only pushes one way (LFO 0..1 instead of -1..1)") {
             set_b(setter, &s.uni, !s.uni.value());
         }
-        enum_combo(ui, setter, &s.aux, &format!("maux{i}"), Rect::from_min_size(Pos2::new(c.left() + 554.0, y), Vec2::new(78.0, 23.0)));
+        crate::menus::enum_menu(ui, setter, &s.aux, &format!("maux{i}"), Rect::from_min_size(Pos2::new(c.left() + 554.0, y), Vec2::new(78.0, 23.0)), 12.0, crate::menus::src_cat);
         if i > 0 && pill_tip(ui, Rect::from_min_size(Pos2::new(c.right() - 56.0, y + 1.0), Vec2::new(16.0, 21.0)), "^", false, "Move this slot up") {
             swap_slots(setter, p, i, i - 1);
         }
@@ -4208,152 +4203,9 @@ fn pattern_editor(ui: &mut Ui, p: &SynthParams, r: Rect) {
 
 // ===================================================================== bottom strip
 
-/// Bottom strip (Serum-style): the 8 macros, the other modulation sources, ARP / CLIP.
-fn strip(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, r: Rect, now: f64) {
-    let pa = ui.painter().clone();
-    module_back(ui, r);
-    // macros: knob + a drag chip under each
-    let mw = 58.0;
-    let msrc = [ModSrc::Macro1, ModSrc::Macro2, ModSrc::Macro3, ModSrc::Macro4, ModSrc::Macro5, ModSrc::Macro6, ModSrc::Macro7, ModSrc::Macro8];
-    for (i, m) in p.macros().iter().enumerate() {
-        let x = r.left() + 8.0 + mw * i as f32;
-        mdst(ModDst::from_index(ModDst::Mac1 as usize + i));
-        knob_r(ui, setter, *m, "", cell(x, r.top() + 2.0, mw), "Macro: drag its chip onto knobs, then this one knob moves them all", false, 13.0);
-        let cr = Rect::from_min_size(Pos2::new(x + 3.0, r.bottom() - 22.0), Vec2::new(mw - 6.0, 18.0));
-        if st.mac_edit.as_ref().is_some_and(|(k, _)| *k == i) {
-            // renaming: a text field in place of the chip
-            let mut done = false;
-            if let Some((_, txt)) = st.mac_edit.as_mut() {
-                let te = egui::TextEdit::singleline(txt).font(mono(9.5)).margin(egui::Margin::symmetric(3, 1)).char_limit(14);
-                let resp = ui.put(cr, te);
-                if !resp.has_focus() && !resp.lost_focus() {
-                    resp.request_focus();
-                }
-                done = resp.lost_focus();
-            }
-            if done {
-                if let Some((k, txt)) = st.mac_edit.take() {
-                    if !ui.input(|inp| inp.key_pressed(egui::Key::Escape)) {
-                        crate::params::set_macro_name(p, k, &txt);
-                    }
-                }
-            }
-        } else {
-            let name = crate::params::macro_name(p, i);
-            let resp = source_chip(ui, setter, p, st, cr, &name, msrc[i], "Macro (double-click to rename)", now);
-            if resp.double_clicked() {
-                st.mac_edit = Some((i, if name.starts_with("MACRO ") { String::new() } else { name }));
-            }
-        }
-    }
-    let x0 = r.left() + 8.0 + mw * 8.0 + 8.0;
-    pa.vline(x0 - 4.0, r.top() + 8.0..=r.bottom() - 8.0, Stroke::new(1.0_f32, LINE()));
-    let chips: [(&str, ModSrc, &str); 12] = [
-        ("VELO", ModSrc::Vel, "Note velocity"),
-        ("NOTE", ModSrc::Key, "Note pitch"),
-        ("AFTER", ModSrc::Aftertouch, "Channel aftertouch"),
-        ("WHEEL", ModSrc::ModWheel, "Mod wheel (CC1)"),
-        ("BEND", ModSrc::Bend, "Pitch wheel"),
-        ("RANDOM", ModSrc::Random, "Random value per note"),
-        ("OSC A", ModSrc::OscA, "Output of oscillator A"),
-        ("OSC B", ModSrc::OscB, "Output of oscillator B"),
-        ("OSC C", ModSrc::OscC, "Output of oscillator C"),
-        ("FILT 1", ModSrc::Filt1, "Output of filter 1"),
-        ("FILT 2", ModSrc::Filt2, "Output of filter 2"),
-        ("LANE", ModSrc::ClipLane, "Automation lane of the active clip"),
-    ];
-    let cw = 52.0;
-    for (n, (label, src, tip)) in chips.iter().enumerate() {
-        let (row, col) = (n / 6, n % 6);
-        let rr = Rect::from_min_size(Pos2::new(x0 + (cw + 4.0) * col as f32, r.top() + 10.0 + 30.0 * row as f32), Vec2::new(cw, 24.0));
-        source_chip(ui, setter, p, st, rr, label, *src, tip, now);
-    }
-    // ARP / CLIP: open the sequencer view, lit while running
-    let ax = x0 + (cw + 4.0) * 6.0 + 10.0;
-    pa.vline(ax - 6.0, r.top() + 8.0..=r.bottom() - 8.0, Stroke::new(1.0_f32, LINE()));
-    for (k, (n, on, tip)) in [("ARP", p.arp_on.value(), "Arpeggiator (opens the ARP / CLIP view)"), ("CLIP", p.clip_on.value(), "Clip sequencer (opens the ARP / CLIP view)")].iter().enumerate() {
-        let br = Rect::from_min_size(Pos2::new(ax, r.top() + 10.0 + 30.0 * k as f32), Vec2::new(70.0, 24.0));
-        if pill_tip(ui, br, n, st.tab == 4 || *on, tip) {
-            st.tab = if st.tab == 4 { 0 } else { 4 };
-        }
-        if *on {
-            pa.circle_filled(Pos2::new(br.right() - 8.0, br.center().y), 3.0, ACCENT());
-        }
-    }
-    pa.text(Pos2::new(ax + 84.0, r.center().y), Align2::LEFT_CENTER, "drag ENV / LFO tabs, MACRO and these chips onto any knob", mono(9.5), DIM());
-}
-
-/// The main menu: a small panel under the menu button.
-fn main_menu(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, st: &mut Gui, o: Pos2, now: f64) {
-    if !st.menu_open {
-        return;
-    }
-    let r = Rect::from_min_size(Pos2::new(o.x + 506.0, o.y + 44.0), Vec2::new(220.0, 202.0));
-    let pa = ui.painter().clone();
-    pa.rect_filled(r.expand(2.0), rad(8), Color32::from_black_alpha(120));
-    pa.rect_filled(r, rad(7), PANEL2());
-    pa.rect_stroke(r, rad(7), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
-    let item = |ui: &mut Ui, k: usize, t: &str, tip: &str| pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 8.0 + 26.0 * k as f32), Vec2::new(r.width() - 16.0, 22.0)), t, false, tip);
-    if item(ui, 0, "INIT PATCH", "Reset to the Init sound") {
-        if let Some(rf) = st.presets.iter().find(|q| q.name == "Init").cloned() {
-            if let Err(e) = presets::load(setter, p, shared, &rf) {
-                st.say(now, e);
-            }
-        }
-        st.menu_open = false;
-    }
-    if item(ui, 1, "RANDOM PATCH", "Make a new random sound") {
-        let seed = (now * 1000.0) as u64 ^ 0x9E37_79B9_7F4A_7C15;
-        randomize(setter, p, shared, seed);
-        st.say(now, "random sound".to_string());
-        st.menu_open = false;
-    }
-    if item(ui, 2, "HYBRIDIZE", "Mix the current sound with a random preset") {
-        if st.presets.is_empty() {
-            st.presets = presets::list_all();
-        }
-        let cur = p.preset_name.lock().map(|g| g.clone()).unwrap_or_default();
-        let pool: Vec<presets::PresetRef> = st.presets.iter().filter(|q| q.name != cur && q.name != "Init").cloned().collect();
-        if !pool.is_empty() {
-            let seed = (now * 1000.0) as u64 ^ 0xA076_1D64_78BD_642F;
-            let pick = &pool[(seed >> 7) as usize % pool.len()];
-            match presets::hybridize(setter, p, shared, pick, seed) {
-                Ok(()) => st.say(now, format!("hybrid with {}", pick.name)),
-                Err(e) => st.say(now, e),
-            }
-        }
-        st.menu_open = false;
-    }
-    pa.text(Pos2::new(r.left() + 10.0, r.top() + 94.0), Align2::LEFT_CENTER, "COPY OSCILLATOR", mono(9.0), DIM());
-    if pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 152.0), Vec2::new(r.width() - 16.0, 20.0)), "THEME & LAYOUT...", false, "Colours, pictures, roundness; make and share themes") {
-        st.tab = 5;
-        st.set_page = 1;
-        st.themes = theme::list();
-        st.menu_open = false;
-    }
-    if pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 176.0), Vec2::new(r.width() - 16.0, 20.0)), if st.layout_edit { "DONE MOVING MODULES" } else { "MOVE MODULES" }, st.layout_edit, "LAYOUT mode: drag a module of the OSC page onto another to swap them") {
-        st.layout_edit = !st.layout_edit;
-        st.tab = 0;
-        st.menu_open = false;
-    }
-    let pairs = [(0usize, 1usize), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1)];
-    for (k, (f, t)) in pairs.iter().enumerate() {
-        let rr = Rect::from_min_size(Pos2::new(r.left() + 8.0 + 69.0 * (k % 3) as f32, r.top() + 102.0 + 22.0 * (k / 3) as f32), Vec2::new(66.0, 20.0));
-        if pill_tip(ui, rr, &format!("{} > {}", OSC_NAMES[*f], OSC_NAMES[*t]), false, "Copy the first oscillator onto the second one") {
-            copy_osc(setter, p, shared, *f, *t);
-            st.say(now, format!("{} copied to {}", OSC_NAMES[*f], OSC_NAMES[*t]));
-            st.menu_open = false;
-        }
-    }
-    // a click elsewhere closes it
-    if ui.input(|i| i.pointer.any_pressed()) {
-        if let Some(pp) = ui.input(|i| i.pointer.interact_pos()) {
-            if !r.contains(pp) && !Rect::from_min_size(Pos2::new(o.x + 484.0, o.y + 14.0), Vec2::new(28.0, 26.0)).contains(pp) {
-                st.menu_open = false;
-            }
-        }
-    }
-}
+#[path = "menu.rs"]
+mod menu;
+use menu::main_menu;
 
 /// Vertical fader for a level parameter (MIX view).
 fn v_fader(ui: &mut Ui, setter: &ParamSetter, prm: &FloatParam, r: Rect, id: &str, col: Color32, tip: &str) {
@@ -4394,7 +4246,7 @@ fn mix_page(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, c:
     let card = |r: Rect, title: &str, lit: bool| {
         pa.rect_filled(r, rad(6), shade(0.021));
         pa.rect_stroke(r, rad(6), Stroke::new(1.0_f32, if lit { mix(LINE(), ACCENT(), 0.4) } else { LINE() }), StrokeKind::Inside);
-        pa.text(Pos2::new(r.center().x, r.top() + 44.0), Align2::CENTER_CENTER, title, mono(12.0), if lit { WHITE() } else { DIM() });
+        pa.text(Pos2::new(r.left() + 34.0, r.top() + 16.0), Align2::LEFT_CENTER, title, mono(11.5), if lit { WHITE() } else { DIM() });
     };
     // sources
     let srcs: [(&str, usize); 5] = [("SUB", 3), ("OSC A", 0), ("OSC B", 1), ("OSC C", 2), ("NOISE", 4)];
@@ -4415,60 +4267,60 @@ fn mix_page(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, c:
         let lit = onp.map(|b| b.value()).unwrap_or(p.noise_type.value() != NoiseType::None);
         card(r, name, lit);
         if let Some(b) = onp {
-            power_btn(ui, setter, b, Pos2::new(r.center().x, r.top() + 20.0), "On / off");
+            power_btn(ui, setter, b, Pos2::new(r.left() + 18.0, r.top() + 16.0), "On / off");
         }
         // routing: filter 1 / filter 2 (both = split), neither = straight to the output
         let f1 = [&p.f1.fl_a, &p.f1.fl_b, &p.f1.fl_c, &p.f1.fl_sub, &p.f1.fl_noise][*si];
         let f2 = [&p.f2.fl_a, &p.f2.fl_b, &p.f2.fl_c, &p.f2.fl_sub, &p.f2.fl_noise][*si];
-        pa.text(Pos2::new(r.center().x, r.top() + 70.0), Align2::CENTER_CENTER, "ROUTE", mono(8.5), DIM());
+        pa.text(Pos2::new(r.center().x, r.top() + 36.0), Align2::CENTER_CENTER, "ROUTE", mono(8.5), DIM());
         let bw = (w - 24.0) / 2.0;
-        if pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 80.0), Vec2::new(bw, 22.0)), "F1", f1.value(), "Through filter 1") {
+        if pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 44.0), Vec2::new(bw, 22.0)), "F1", f1.value(), "Through filter 1") {
             set_b(setter, f1, !f1.value());
         }
-        if pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 16.0 + bw, r.top() + 80.0), Vec2::new(bw, 22.0)), "F2", f2.value(), "Through filter 2") {
+        if pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 16.0 + bw, r.top() + 44.0), Vec2::new(bw, 22.0)), "F2", f2.value(), "Through filter 2") {
             set_b(setter, f2, !f2.value());
         }
         let dest = match (f1.value() && p.f1.fl_on.value(), f2.value() && p.f2.fl_on.value()) { (true, true) => "F1 + F2", (true, false) => "FILTER 1", (false, true) => "FILTER 2", _ => "DIRECT" };
-        pa.text(Pos2::new(r.center().x, r.top() + 116.0), Align2::CENTER_CENTER, dest, mono(9.0), ACCENT());
-        knob_s(ui, setter, pan, "PAN", cell(r.left() + (w - 60.0) * 0.5, r.top() + 132.0, 60.0), "Stereo position", true);
-        let fr = Rect::from_min_max(Pos2::new(r.center().x - 12.0, r.top() + 214.0), Pos2::new(r.center().x + 12.0, r.bottom() - 40.0));
+        pa.text(Pos2::new(r.center().x, r.top() + 78.0), Align2::CENTER_CENTER, dest, mono(9.0), ACCENT());
+        knob_s(ui, setter, pan, "PAN", cell(r.left() + 6.0, r.top() + 150.0, 60.0), "Stereo position", true);
+        let fr = Rect::from_min_max(Pos2::new(r.right() - 48.0, r.top() + 96.0), Pos2::new(r.right() - 24.0, r.bottom() - 28.0));
         v_fader(ui, setter, lvl, fr, &format!("mixf{k}"), ACCENT(), "Level (double-click: default)");
-        pa.text(Pos2::new(r.center().x, r.bottom() - 22.0), Align2::CENTER_CENTER, lvl.normalized_value_to_string(lvl.unmodulated_normalized_value(), true), mono(10.5), WHITE());
+        pa.text(Pos2::new(r.center().x, r.bottom() - 14.0), Align2::CENTER_CENTER, lvl.normalized_value_to_string(lvl.unmodulated_normalized_value(), true), mono(10.5), WHITE());
     }
     // filters
     for (k, (name, fl)) in [("FILTER 1", &p.f1), ("FILTER 2", &p.f2)].iter().enumerate() {
         let r = strip_rect(5 + k);
         let _cg = CatGuard::new(K::FILTER);
         card(r, name, fl.fl_on.value());
-        power_btn(ui, setter, &fl.fl_on, Pos2::new(r.center().x, r.top() + 20.0), "Filter on / off");
-        pa.text(Pos2::new(r.center().x, r.top() + 70.0), Align2::CENTER_CENTER, "TYPE", mono(8.5), DIM());
-        filter_combo(ui, setter, &fl.fl_type, &format!("mixft{k}"), Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 80.0), Vec2::new(w - 16.0, 22.0)), 10.0);
-        if k == 1 && pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 106.0), Vec2::new(w - 16.0, 20.0)), "SERIES", p.fl_serial.value(), "Filter 1 feeds filter 2") {
+        power_btn(ui, setter, &fl.fl_on, Pos2::new(r.left() + 18.0, r.top() + 16.0), "Filter on / off");
+        pa.text(Pos2::new(r.center().x, r.top() + 36.0), Align2::CENTER_CENTER, "TYPE", mono(8.5), DIM());
+        filter_combo(ui, setter, &fl.fl_type, &format!("mixft{k}"), Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 44.0), Vec2::new(w - 16.0, 22.0)), 10.0);
+        if k == 1 && pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 70.0), Vec2::new(w - 16.0, 20.0)), "SERIES", p.fl_serial.value(), "Filter 1 feeds filter 2") {
             set_b(setter, &p.fl_serial, !p.fl_serial.value());
         }
-        knob_s(ui, setter, &fl.cutoff, "CUTOFF", cell(r.left() + (w - 60.0) * 0.5, r.top() + 132.0, 60.0), "Cutoff", false);
-        knob_s(ui, setter, &fl.res, "RES", cell(r.left() + (w - 60.0) * 0.5, r.top() + 204.0, 60.0), "Resonance", false);
-        knob_s(ui, setter, &fl.drive, "DRIVE", cell(r.left() + (w - 60.0) * 0.5, r.top() + 276.0, 60.0), "Drive", false);
-        knob_s(ui, setter, &fl.fl_mix, "MIX", cell(r.left() + (w - 60.0) * 0.5, r.top() + 348.0, 60.0), "Dry / filtered", false);
+        knob_s(ui, setter, &fl.cutoff, "CUTOFF", cell(r.left() + 6.0 + 0.0 * (w - 12.0) * 0.5, r.top() + 104.0, (w - 12.0) * 0.5), "Cutoff", false);
+        knob_s(ui, setter, &fl.res, "RES", cell(r.left() + 6.0 + 1.0 * (w - 12.0) * 0.5, r.top() + 104.0, (w - 12.0) * 0.5), "Resonance", false);
+        knob_s(ui, setter, &fl.drive, "DRIVE", cell(r.left() + 6.0 + 0.0 * (w - 12.0) * 0.5, r.top() + 180.0, (w - 12.0) * 0.5), "Drive", false);
+        knob_s(ui, setter, &fl.fl_mix, "MIX", cell(r.left() + 6.0 + 1.0 * (w - 12.0) * 0.5, r.top() + 180.0, (w - 12.0) * 0.5), "Dry / filtered", false);
     }
     // FX bus 2 and the main output
     let cg = CatGuard::new(K::FX);
     let r = strip_rect(7);
     card(r, "BUS 2", true);
-    pa.text(Pos2::new(r.center().x, r.top() + 70.0), Align2::CENTER_CENTER, "FX BUS 2 LEVEL", mono(8.5), DIM());
-    let fr = Rect::from_min_max(Pos2::new(r.center().x - 12.0, r.top() + 214.0), Pos2::new(r.center().x + 12.0, r.bottom() - 40.0));
+    pa.text(Pos2::new(r.center().x, r.top() + 44.0), Align2::CENTER_CENTER, "FX BUS 2 LEVEL", mono(8.5), DIM());
+    let fr = Rect::from_min_max(Pos2::new(r.right() - 48.0, r.top() + 96.0), Pos2::new(r.right() - 24.0, r.bottom() - 28.0));
     v_fader(ui, setter, &p.fx2_level, fr, "mixbus2", MODC(), "Level of FX bus 2");
-    pa.text(Pos2::new(r.center().x, r.bottom() - 22.0), Align2::CENTER_CENTER, p.fx2_level.normalized_value_to_string(p.fx2_level.unmodulated_normalized_value(), true), mono(10.5), WHITE());
+    pa.text(Pos2::new(r.center().x, r.bottom() - 14.0), Align2::CENTER_CENTER, p.fx2_level.normalized_value_to_string(p.fx2_level.unmodulated_normalized_value(), true), mono(10.5), WHITE());
     drop(cg);
     let r = strip_rect(8);
     card(r, "MAIN", true);
-    if pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 80.0), Vec2::new(w - 16.0, 22.0)), "BASS MONO", p.bass_mono.value(), "Mono below the frequency") {
+    if pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 44.0), Vec2::new(w - 16.0, 22.0)), "BASS MONO", p.bass_mono.value(), "Mono below the frequency") {
         set_b(setter, &p.bass_mono, !p.bass_mono.value());
     }
-    knob_s(ui, setter, &p.bass_mono_f, "MONO BELOW", cell(r.left() + (w - 60.0) * 0.5, r.top() + 132.0, 60.0), "Bass mono frequency", false);
-    let fr = Rect::from_min_max(Pos2::new(r.center().x - 12.0, r.top() + 214.0), Pos2::new(r.center().x + 12.0, r.bottom() - 40.0));
+    knob_s(ui, setter, &p.bass_mono_f, "MONO BELOW", cell(r.left() + 6.0, r.top() + 150.0, 60.0), "Bass mono frequency", false);
+    let fr = Rect::from_min_max(Pos2::new(r.right() - 48.0, r.top() + 96.0), Pos2::new(r.right() - 24.0, r.bottom() - 28.0));
     v_fader(ui, setter, &p.master, fr, "mixmain", WHITE(), "Main output level");
-    pa.text(Pos2::new(r.center().x, r.bottom() - 22.0), Align2::CENTER_CENTER, p.master.normalized_value_to_string(p.master.unmodulated_normalized_value(), true), mono(10.5), WHITE());
+    pa.text(Pos2::new(r.center().x, r.bottom() - 14.0), Align2::CENTER_CENTER, p.master.normalized_value_to_string(p.master.unmodulated_normalized_value(), true), mono(10.5), WHITE());
     let _ = st;
 }
 
@@ -4800,29 +4652,6 @@ fn wheel(ui: &mut Ui, r: Rect, id: &str, pos: f32, out: &std::sync::atomic::Atom
     let fill = Rect::from_x_y_ranges((r.left() + 3.0)..=(r.right() - 3.0), y.min(y0)..=y.max(y0));
     pn.rect_filled(fill, rad(1), shade(0.238));
     pn.rect_filled(Rect::from_center_size(Pos2::new(r.center().x, y), Vec2::new(r.width() - 4.0, 6.0)), rad(2), WHITE());
-}
-
-fn wheels_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, meters: &Meters, r: Rect) {
-    let lab = |ui: &mut Ui, x: f32, y: f32, t: &str| {
-        ui.painter().text(Pos2::new(x, y), Align2::LEFT_CENTER, t, mono(8.5), DIM());
-    };
-    lab(ui, r.left(), r.top() + 11.0, "OCT");
-    spinner(ui, setter, &p.kb_octave, Rect::from_min_size(Pos2::new(r.left() + 28.0, r.top() + 1.0), Vec2::new(44.0, 22.0)), "kb_oct", "Keyboard octave shift (click, drag or use the mouse wheel; double-click = 0)");
-    lab(ui, r.left(), r.top() + 39.0, "SEMI");
-    spinner(ui, setter, &p.kb_transpose, Rect::from_min_size(Pos2::new(r.left() + 28.0, r.top() + 29.0), Vec2::new(44.0, 22.0)), "kb_semi", "Transpose in semitones (affects MIDI input and the on-screen keys)");
-    let bend = f32::from_bits(meters.bend_val.load(std::sync::atomic::Ordering::Relaxed));
-    let modw = f32::from_bits(meters.mod_val.load(std::sync::atomic::Ordering::Relaxed));
-    let wh = r.height() - 12.0;
-    let semis = bend * p.bend.value() as f32;
-    let bend_txt = if semis.abs() >= 9.95 { format!("{semis:+.0}") } else { format!("{semis:+.1}") };
-    let mod_txt = format!("{}", (modw * 127.0).round() as i32);
-    let br = Rect::from_min_size(Pos2::new(r.left() + 78.0, r.top()), Vec2::new(18.0, wh));
-    let mr = Rect::from_min_size(Pos2::new(r.left() + 100.0, r.top()), Vec2::new(18.0, wh));
-    wheel(ui, br, "wheel_bend", bend * 0.5 + 0.5, &meters.gui_bend, Some(0.5), &format!("Pitch wheel: {bend_txt} semitones (range {} st, set by BEND).\nFollows your keyboard's pitch bend, springs back. Double-click = centre.", p.bend.value()));
-    wheel(ui, mr, "wheel_mod", modw, &meters.gui_mod, None, &format!("Mod wheel: {mod_txt} / 127.\nFollows CC 1 of your keyboard. It does nothing by itself: drag the WHEEL chip (bottom strip) onto any knob.\nDouble-click = 0."));
-    let tcol = |active: bool| if active { WHITE() } else { DIM() };
-    ui.painter().text(Pos2::new(br.center().x, r.bottom() - 4.0), Align2::CENTER_CENTER, &bend_txt, mono(8.0), tcol(semis.abs() > 0.05));
-    ui.painter().text(Pos2::new(mr.center().x, r.bottom() - 4.0), Align2::CENTER_CENTER, &mod_txt, mono(8.0), tcol(modw > 0.004));
 }
 
 fn keyboard(ui: &mut Ui, meters: &Meters, r: Rect) {
@@ -5450,36 +5279,14 @@ fn filter_combo(ui: &mut Ui, setter: &ParamSetter, p: &EnumParam<FilterType>, id
         ("COMB / EQ", &[F::CombPlus, F::CombMinus, F::CombDist, F::Peak, F::LowShelf, F::HighShelf, F::Custom]),
     ];
     let names = F::variants();
-    let cur = p.value();
-    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect), |ui| {
-        ui.spacing_mut().interact_size.y = rect.height();
-        egui::ComboBox::from_id_salt(id)
-            .height(640.0)
-            .width(rect.width())
-            .truncate()
-            .selected_text(egui::RichText::new(names[cur.to_index()]).font(mono(fs)))
-            .show_ui(ui, |ui| {
-                // two columns, so the whole list is visible without scrolling
-                ui.horizontal_top(|ui| {
-                    for col in [&groups[..3], &groups[3..]] {
-                        ui.vertical(|ui| {
-                            ui.set_min_width(118.0);
-                            for (gi, (g, items)) in col.iter().enumerate() {
-                                if gi > 0 {
-                                    ui.add_space(3.0);
-                                }
-                                ui.label(egui::RichText::new(*g).font(mono(9.0)).color(DIM()));
-                                for t in items.iter() {
-                                    if ui.selectable_label(*t == cur, egui::RichText::new(names[t.to_index()]).font(mono(12.0))).clicked() {
-                                        set_e(setter, p, *t);
-                                    }
-                                }
-                            }
-                        });
-                    }
-                });
-            });
-    });
+    let cur = p.value().to_index();
+    let menu: Vec<crate::menus::Group> = groups
+        .iter()
+        .map(|(g, items)| crate::menus::Group { name: g.to_string(), items: items.iter().map(|t| crate::menus::Item { label: names[t.to_index()].to_string(), id: t.to_index(), on: t.to_index() == cur }).collect() })
+        .collect();
+    if let Some(i) = crate::menus::cat_menu(ui, id, rect, names[cur], fs, &menu, None) {
+        set_e(setter, p, F::from_index(i));
+    }
 }
 
 #[cfg(test)]
@@ -5505,6 +5312,9 @@ pub enum PickFor {
     At(Pos2),
     /// write the current theme to the chosen file
     ExportTheme,
+    /// write / read the MIDI controller bindings
+    SaveMidi,
+    LoadMidi,
 }
 
 /// A small "open file" button: opens the system file window; the chosen files are then handled

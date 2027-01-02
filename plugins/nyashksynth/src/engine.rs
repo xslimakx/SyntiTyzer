@@ -130,6 +130,7 @@ pub struct LfoP {
     pub delay_s: f32,
     pub oneshot: bool,
     pub phase0: f32,
+    pub host: bool,
 }
 
 /// Settings of one filter.
@@ -221,6 +222,18 @@ pub struct Patch {
     pub clip: ClipP,
     pub macros: [f32; NMAC],
     pub vmode: VoiceMode,
+    pub poly_legato: bool,
+    /// (low key, high key, low velocity, high velocity, fold) per MAP row
+    pub map: [(u8, u8, u8, u8, bool); 6],
+    pub bend_down: f32,
+    pub porta_always: bool,
+    pub porta_scaled: bool,
+    pub porta_curve: f32,
+    pub velo_curve: f32,
+    /// per source (A, B, C, SUB, NOISE as in the routing): filter balance and the bus sends
+    pub bal: [f32; 5],
+    pub send: [[f32; 2]; 5],
+    pub note_curve: f32,
     pub glide_ms: f32,
     pub bend: f32,
     pub poly: usize,
@@ -299,7 +312,7 @@ fn env_read(e: &EnvParams, fs: f32) -> EnvP {
 
 fn lfo_read(l: &LfoParams) -> LfoP {
     let rise = l.rise.value();
-    LfoP { shape: l.shape.value(), rate: l.rate.value(), sync: l.sync.value(), div: l.div.value(), trig: l.trig.value(), rise_s: if rise <= 0.6 { 0.0 } else { rise * 0.001 }, smooth: l.smooth.value(), delay_s: { let d = l.delay.value(); if d <= 0.6 { 0.0 } else { d * 0.001 } }, oneshot: l.oneshot.value(), phase0: l.phase.value() }
+    LfoP { shape: l.shape.value(), rate: l.rate.value(), sync: l.sync.value(), div: l.div.value(), trig: l.trig.value(), rise_s: if rise <= 0.6 { 0.0 } else { rise * 0.001 }, smooth: l.smooth.value(), delay_s: { let d = l.delay.value(); if d <= 0.6 { 0.0 } else { d * 0.001 } }, oneshot: l.oneshot.value(), phase0: l.phase.value(), host: l.host.value() }
 }
 
 impl Patch {
@@ -359,7 +372,7 @@ impl Patch {
             sub_level: p.sub_level.value(),
             sub_pan: p.sub_pan.value(),
             noise: p.noise_level.value(),
-            noise_type: p.noise_type.value(),
+            noise_type: if p.noise_on.value() { p.noise_type.value() } else { NoiseType::None },
             noise_pan: p.noise_pan.value(),
             noise_pitch: p.noise_pitch.value(),
             noise_key: p.noise_key.value(),
@@ -400,6 +413,17 @@ impl Patch {
             },
             macros: p.macros().map(|m| m.value()),
             vmode: p.vmode.value(),
+            poly_legato: p.poly_legato.value(),
+            map: std::array::from_fn(|i| { let m = &p.map[i]; (m.lo.value() as u8, m.hi.value() as u8, m.vlo.value() as u8, m.vhi.value() as u8, m.fold.value()) }),
+            bend_down: if p.bend_link.value() { p.bend.value() } else { p.bend_dn.value() } as f32,
+            porta_always: p.porta_always.value(),
+            porta_scaled: p.porta_scaled.value(),
+            porta_curve: p.porta_curve.value(),
+            velo_curve: p.velo_curve.value(),
+            // params are ordered SUB, A, B, C, NOISE
+            bal: [1, 2, 3, 0, 4].map(|k| p.out[k].bal.value()),
+            send: [1, 2, 3, 0, 4].map(|k| [p.out[k].bus1.value(), p.out[k].bus2.value()]),
+            note_curve: p.note_curve.value(),
             glide_ms: p.glide.value(),
             bend: p.bend.value() as f32,
             poly: p.poly.value().clamp(1, VOICES as i32) as usize,
@@ -983,6 +1007,14 @@ struct Voice {
     order: u64,
     freq: f32,
     tfreq: f32,
+    /// OSC MAPPING: sources silenced for this note (bit = MAP row) and their octave folding in semitones
+    muted: u8,
+    fold: [f32; 5],
+    /// portamento: time factor (SCALED) and the curved glide's start, target and progress
+    gscale: f32,
+    gfrom: f32,
+    gto: f32,
+    gpos: f32,
     t: f32,
     env: [Env; NENV],
     ph: [[f32; MAX_UNI]; 3],
@@ -1040,6 +1072,12 @@ impl Voice {
             note: 0,
             vel: 0.0,
             order: 0,
+            muted: 0,
+            fold: [0.0; 5],
+            gscale: 1.0,
+            gfrom: 0.0,
+            gto: 0.0,
+            gpos: 1.0,
             freq: 440.0,
             tfreq: 440.0,
             t: 0.0,
@@ -1576,6 +1614,52 @@ fn hermite_read(d: &[f32], pos: f64) -> f32 {
     ((c3 * f + c2) * f + c1) * f + y0
 }
 
+/// Is a note inside a MAP row, and by how many semitones it is folded into it.
+fn map_note(m: (u8, u8, u8, u8, bool), note: u8, vel: f32) -> (bool, f32) {
+    let (lo, hi, vlo, vhi, fold) = m;
+    let v = (vel * 127.0).round() as u8;
+    if v < vlo || v > vhi {
+        return (false, 0.0);
+    }
+    if note >= lo && note <= hi {
+        return (true, 0.0);
+    }
+    if !fold {
+        return (false, 0.0);
+    }
+    let mut n = note as i32;
+    while n < lo as i32 {
+        n += 12;
+    }
+    while n > hi as i32 {
+        n -= 12;
+    }
+    if n < lo as i32 {
+        return (false, 0.0); // the range is narrower than an octave and misses this pitch class
+    }
+    (true, (n - note as i32) as f32)
+}
+
+/// The VELO curve: 0 = straight, positive = rises early.
+pub fn shape_unit(x: f32, curve: f32) -> f32 {
+    if curve == 0.0 {
+        x
+    } else {
+        x.clamp(0.0, 1.0).powf(2f32.powf(-curve * 3.0))
+    }
+}
+
+fn apply_map(p: &Patch, v: &mut Voice) {
+    v.muted = 0;
+    for row in 0..5 {
+        let (on, fold) = map_note(p.map[row], v.note, v.vel);
+        if !on {
+            v.muted |= 1 << row;
+        }
+        v.fold[row] = fold;
+    }
+}
+
 fn chaos_kind(sh: LfoShape) -> Option<i8> {
     match sh {
         LfoShape::Lorenz => Some(0),
@@ -1584,12 +1668,25 @@ fn chaos_kind(sh: LfoShape) -> Option<i8> {
     }
 }
 
-fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mut [f32]) {
+fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mut [f32], sends: &mut [[f32; K]; 4]) {
     let m = out_l.len();
     let fs = c.fs;
     let tail_inc = 1.0 / (XFADE_S * fs);
     // glide
-    v.freq += (v.tfreq - v.freq) * c.glide_coef;
+    if p.porta_curve != 0.0 && p.glide_ms > 0.6 {
+        // a curved glide runs for a set time from where it started to the target
+        if v.gto != v.tfreq {
+            v.gfrom = v.freq;
+            v.gto = v.tfreq;
+            v.gpos = 0.0;
+        }
+        v.gpos = (v.gpos + m as f32 / (fs * p.glide_ms * 0.001 * v.gscale)).min(1.0);
+        v.freq = if v.gpos >= 1.0 || v.gfrom <= 0.0 { v.tfreq } else { v.gfrom * (v.tfreq / v.gfrom).powf(shape_unit(v.gpos, p.porta_curve)) };
+    } else if v.gscale != 1.0 {
+        v.freq += (v.tfreq - v.freq) * (1.0 - (1.0 - c.glide_coef).powf(1.0 / v.gscale));
+    } else {
+        v.freq += (v.tfreq - v.freq) * c.glide_coef;
+    }
     v.t += m as f32 / fs;
     // the pitch that sounds, in semitones from C4: glide, master tune and tuning included
     let key_st = 12.0 * (v.freq * c.tune / (p.a4 * 0.594_603_6)).max(1e-6).log2();
@@ -1599,7 +1696,7 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
     // ---- modulation sources
     let mut lfo = [0.0f32; NLFO];
     for i in 0..NLFO {
-        let raw = if p.lfo[i].trig {
+        let raw = if p.lfo[i].trig && !p.lfo[i].host {
             let lp = &p.lfo[i];
             let rate = if lp.sync { c.bpm.max(20.0) / 60.0 / lp.div.beats() } else { lp.rate };
             if v.t < lp.delay_s {
@@ -1668,8 +1765,8 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
             ModSrc::Macro6 => mac[5],
             ModSrc::Macro7 => mac[6],
             ModSrc::Macro8 => mac[7],
-            ModSrc::Vel => v.vel,
-            ModSrc::Key => ((v.note as f32 - 60.0) / 60.0).clamp(-1.0, 1.0),
+            ModSrc::Vel => shape_unit(v.vel, p.velo_curve),
+            ModSrc::Key => shape_unit(((v.note as f32 - 60.0) / 60.0).clamp(-1.0, 1.0) * 0.5 + 0.5, p.note_curve) * 2.0 - 1.0,
             ModSrc::ModWheel => c.modwheel,
             ModSrc::Aftertouch => c.aftertouch,
             ModSrc::Random => v.rnd_val,
@@ -1727,7 +1824,7 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
     let mut run = [OscRun::off(), OscRun::off(), OscRun::off()];
     for o in 0..3 {
         let op = &p.osc[o];
-        if !op.on {
+        if !op.on || v.muted & (2 << o) != 0 {
             continue;
         }
         let (pos_i, lvl_i, pit_i, wrp_i, pan_i, bl_i) = [(1, 3, 5, 7, 17, 19), (2, 4, 6, 8, 18, 20), (37, 38, 39, 40, 41, 42)][o];
@@ -1737,7 +1834,7 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
             crate::params::OscTune::Ratio => 12.0 * op.ratio.max(0.01).log2(),
             crate::params::OscTune::Step => p.scale.step_offset(v.note, p.scale_root, op.semi) as f32,
         };
-        let semis = (op.oct * 12) as f32 + tune_st + op.fine * 0.01 + md[pit_i] * 24.0 + c.bend;
+        let semis = (op.oct * 12) as f32 + tune_st + op.fine * 0.01 + md[pit_i] * 24.0 + c.bend + v.fold[o + 1];
         let base = v.freq * c.tune * 2f32.powf(semis / 12.0);
         let r = &mut run[o];
         r.on = true;
@@ -1877,9 +1974,9 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
     }
 
     // ---- sub / noise / filter set-up
-    let sub_level = (p.sub_level + md[15]).clamp(0.0, 1.0);
-    let noise_level = if p.noise_type == NoiseType::None { 0.0 } else { (p.noise + md[16]).clamp(0.0, 1.0) };
-    let sub_inc = v.freq * c.tune * 2f32.powf((p.sub_oct * 12) as f32 / 12.0 + c.bend / 12.0) / fs;
+    let sub_level = if v.muted & 1 != 0 { 0.0 } else { (p.sub_level + md[15]).clamp(0.0, 1.0) };
+    let noise_level = if p.noise_type == NoiseType::None || v.muted & 16 != 0 { 0.0 } else { (p.noise + md[16]).clamp(0.0, 1.0) };
+    let sub_inc = v.freq * c.tune * 2f32.powf((p.sub_oct * 12) as f32 / 12.0 + (c.bend + v.fold[0]) / 12.0) / fs;
     let sub_inc = sub_inc.clamp(0.0, 0.49);
     let comb_len = v.fl[0].comb[0].len();
     let mut fcs: [Option<FilRun>; 2] = [None, None];
@@ -2278,18 +2375,22 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
         // routing: every source goes to filter 1, filter 2 or straight to the output
         let mut ro = [[0.0f32; 2]; 2];
         let mut dr = [0.0f32; 2];
+        let mut sd = [0.0f32; 4];
         for ch in 0..2 {
             let srcs = [sig[0][ch], sig[1][ch], sig[2][ch], sub[ch], noise[ch]];
             for (i, x) in srcs.iter().enumerate() {
                 let to1 = fcs[0].is_some() && p.fl[0].route[i];
                 let to2 = fcs[1].is_some() && p.fl[1].route[i] && (!p.fl_serial || fcs[0].is_none());
-                let g = if to1 && to2 { 0.5 } else { 1.0 }; // balanced split between the two filters
+                // a source in both filters is split by its balance
+                let (g1, g2) = if to1 && to2 { (1.0 - p.bal[i], p.bal[i]) } else { (1.0, 1.0) };
                 if to1 {
-                    ro[0][ch] += *x * g;
+                    ro[0][ch] += *x * g1;
                 }
                 if to2 {
-                    ro[1][ch] += *x * g;
+                    ro[1][ch] += *x * g2;
                 }
+                sd[ch] += *x * p.send[i][0];
+                sd[2 + ch] += *x * p.send[i][1];
                 if !to1 && !to2 {
                     dr[ch] += *x;
                 }
@@ -2370,6 +2471,9 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
         let or = (f[1] + dr[1]) * ga * fg;
         out_l[s] += ol;
         out_r[s] += or;
+        for k in 0..4 {
+            sends[k][s] += sd[k] * ga * fg;
+        }
     }
     if v.env[0].stage == 0 {
         v.active = false;
@@ -2401,6 +2505,8 @@ pub struct Engine {
     pub bpm: f32,
     /// host transport position in beats at the current event (if the host tells)
     pub host_beat: Option<f64>,
+    /// song position in beats at the start of the segment being rendered, only while the transport runs
+    pub song_beat: Option<f64>,
     /// 1-based step the clip sequencer is on (0 = idle), for the play-head
     pub clip_pos: usize,
     clip_lane_t: f32,
@@ -2411,6 +2517,8 @@ pub struct Engine {
     dc_y: [f32; 2],
     pub out_ev: Vec<(u32, bool, u8, f32)>,
     pub(crate) seg_off: usize,
+    /// what the sources send straight into the FX buses during the last `process`: bus 1 L, R, bus 2 L, R
+    pub send: [Vec<f32>; 4],
     counter: u64,
     rng: u32,
     arp: Arp,
@@ -2444,6 +2552,7 @@ impl Engine {
             last_vel: 0.8,
             bpm: 120.0,
             host_beat: None,
+            song_beat: None,
             clip_pos: 0,
             clip_lane_t: 0.0,
             midi_out: false,
@@ -2451,6 +2560,7 @@ impl Engine {
             dc_y: [0.0; 2],
             out_ev: Vec::with_capacity(512),
             seg_off: 0,
+            send: std::array::from_fn(|_| Vec::with_capacity(8192)),
             clip_lane_s: 0.0,
             counter: 0,
             rng: 0x1234_5678,
@@ -2543,7 +2653,8 @@ impl Engine {
 
     fn trigger(&mut self, idx: usize, note: u8, vel: f32) {
         let tfreq = midi_freq(&self.patch, note as f32);
-        let glide = self.patch.glide_ms > 0.6 && self.last_freq > 0.0;
+        let overlapping = self.voices.iter().take(VOICES).any(|v| v.active && v.key_down) || self.stack.len() > 1;
+        let glide = self.patch.glide_ms > 0.6 && self.last_freq > 0.0 && (self.patch.porta_always || overlapping);
         let start = if glide { self.last_freq } else { tfreq };
         let r1 = self.rand01();
         let r2 = self.rand01();
@@ -2629,6 +2740,11 @@ impl Engine {
         v.order = order;
         v.tfreq = tfreq;
         v.freq = start;
+        v.gfrom = start;
+        v.gto = tfreq;
+        v.gpos = 0.0;
+        v.gscale = if patch.porta_scaled && start > 0.0 { (tfreq / start).log2().abs().max(0.05) } else { 1.0 };
+        apply_map(patch, v);
         v.t = 0.0;
         v.rnd = ((r1 * 4_000_000_000.0) as u32) | 1;
         v.seed = v.rnd;
@@ -2752,7 +2868,7 @@ impl Engine {
                     }
                 }
             }
-        } else if self.patch.arp.on {
+        } else if self.patch.arp.on && map_note(self.patch.map[5], note, vel).0 {
             let hold = self.patch.arp.hold;
             self.arp.press(note, vel, hold);
         } else {
@@ -2817,6 +2933,7 @@ impl Engine {
             if self.patch.vmode == VoiceMode::Legato && held {
                 self.voices[0].tfreq = midi_freq(&self.patch, note as f32);
                 self.voices[0].note = note;
+                apply_map(&self.patch, &mut self.voices[0]);
                 for i in 0..NENV {
                     if self.patch.env[i].relegato {
                         let ep = self.patch.env[i];
@@ -2837,7 +2954,21 @@ impl Engine {
             .position(|v| !v.active)
             .or_else(|| vs.iter().enumerate().filter(|(_, v)| !v.key_down).min_by_key(|(_, v)| v.order).map(|(i, _)| i))
             .unwrap_or_else(|| vs.iter().enumerate().min_by_key(|(_, v)| v.order).map(|(i, _)| i).unwrap_or(0));
+        let tied = if self.patch.poly_legato {
+            self.voices[..max].iter().filter(|v| v.active && v.key_down).max_by_key(|v| v.order).map(|v| v.env)
+        } else {
+            None
+        };
         self.trigger(idx, note, vel);
+        if let Some(env) = tied {
+            self.voices[idx].env = env;
+            for i in 0..NENV {
+                if self.patch.env[i].relegato {
+                    let ep = self.patch.env[i];
+                    self.voices[idx].env[i].start(&ep);
+                }
+            }
+        }
     }
 
     fn voice_note_off(&mut self, note: u8) {
@@ -3193,6 +3324,10 @@ impl Engine {
 
     pub fn process(&mut self, l: &mut [f32], r: &mut [f32]) {
         self.seg_off = 0;
+        for b in self.send.iter_mut() {
+            b.clear();
+            b.resize(l.len(), 0.0);
+        }
         if !self.patch.arp.hold {
             self.arp.unlatch();
         }
@@ -3241,6 +3376,9 @@ impl Engine {
 
     fn process_inner(&mut self, l: &mut [f32], r: &mut [f32]) {
         let n = l.len();
+        // where this piece starts in the song; the next piece starts where it ends
+        let song = self.song_beat;
+        self.song_beat = song.map(|b| b + n as f64 * self.bpm.max(20.0) as f64 / 60.0 / self.fs as f64);
         let mut i = 0;
         let fs = self.fs;
         let _ = self.comb_len;
@@ -3251,6 +3389,11 @@ impl Engine {
                 let lp = &self.patch.lfo[k];
                 let rate = if lp.sync { self.bpm.max(20.0) / 60.0 / lp.div.beats() } else { lp.rate } as f64;
                 self.glfo_ph[k] += rate * m as f64 / fs as f64;
+                // HOST: while the transport runs the phase is read from the song position
+                if let (true, Some(beat)) = (lp.host, song) {
+                    let beat = beat + i as f64 * self.bpm.max(20.0) as f64 / 60.0 / fs as f64;
+                    self.glfo_ph[k] = if lp.sync { beat / lp.div.beats() as f64 } else { beat * 60.0 / self.bpm.max(20.0) as f64 * rate };
+                }
                 if self.glfo_ph[k] > 1.0e6 {
                     self.glfo_ph[k] -= 1.0e6;
                 }
@@ -3277,10 +3420,16 @@ impl Engine {
             let tau = if self.patch.glide_ms <= 0.6 { 0.0004 } else { tau };
             let glide_coef = 1.0 - (-(m as f32) / (fs * tau)).exp();
             self.clip_lane_s += (self.clip_lane_t - self.clip_lane_s) * (1.0 - (-(m as f32) / (fs * 0.008)).exp());
-            let ctx = Ctx { lane: self.clip_lane_s, fs, bend: self.bend_norm * self.patch.bend, modwheel: self.modwheel, aftertouch: self.aftertouch, glfo, bpm: self.bpm, glide_coef, tune: 2f32.powf(self.patch.tune / 1200.0) };
+            let ctx = Ctx { lane: self.clip_lane_s, fs, bend: self.bend_norm * if self.bend_norm < 0.0 { self.patch.bend_down } else { self.patch.bend }, modwheel: self.modwheel, aftertouch: self.aftertouch, glfo, bpm: self.bpm, glide_coef, tune: 2f32.powf(self.patch.tune / 1200.0) };
+            let mut sends = [[0.0f32; K]; 4];
             for v in self.voices.iter_mut() {
                 if v.active {
-                    render_voice(&self.patch, v, &ctx, &mut l[i..i + m], &mut r[i..i + m]);
+                    render_voice(&self.patch, v, &ctx, &mut l[i..i + m], &mut r[i..i + m], &mut sends);
+                }
+            }
+            for (k, out) in self.send.iter_mut().enumerate() {
+                if let Some(dst) = out.get_mut(self.seg_off + i..self.seg_off + i + m) {
+                    dst.copy_from_slice(&sends[k][..m]);
                 }
             }
             // DC blocker (5 Hz high-pass): pulse waves, shaping and distortion can leave an offset that

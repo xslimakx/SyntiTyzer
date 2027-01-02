@@ -1,5 +1,6 @@
 //! FX rack tab: any number of effects per bus (the same kind may appear many times), a detail view
 //! for the selected one built from the effect descriptors (`fxdesc`), and live graphs.
+use crate::editor::power_btn;
 use nih_plug::prelude::*;
 use nih_plug_egui::egui::{self, epaint::PathStroke, Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2};
 
@@ -10,7 +11,7 @@ use crate::params::*;
 use crate::ui::*;
 
 fn slot_of(p: &SynthParams, bus: usize, i: usize) -> &FxSlotP {
-    &p.rk[bus.min(1) * RACK_SLOTS + i.min(RACK_SLOTS - 1)]
+    &p.rk[bus.min(2) * RACK_SLOTS + i.min(RACK_SLOTS - 1)]
 }
 
 /// Everything a slot stores, so slots can be moved around.
@@ -276,57 +277,40 @@ pub fn fx_tab(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, 
     } else {
         st.fx_mig = 0;
     }
-    let bus = st.fx_bus.min(1);
-    // ---- header card: busses, routing, bus 2 level, signal path
-    let hdr = Rect::from_min_max(Pos2::new(c.left(), c.top() - 8.0), Pos2::new(c.right(), c.top() + 62.0));
-    ui.painter().rect_filled(hdr, rad(7), shade(0.005));
-    ui.painter().rect_stroke(hdr, rad(7), Stroke::new(1.0_f32, shade(0.085)), StrokeKind::Inside);
-    let hx = c.left() + 12.0;
-    let hy = c.top() + 14.0;
-    for k in 0..2 {
-        if pill_tip(ui, Rect::from_min_size(Pos2::new(hx + 70.0 * k as f32, hy), Vec2::new(64.0, 26.0)), if k == 0 { "BUS 1" } else { "BUS 2" }, bus == k, "Each bus is its own effect chain. How the two are joined is set by ROUTING.") {
-            st.fx_bus = k;
+    let bus = st.fx_bus.min(2);
+    // ---- left column: buses, routing, chain
+    let hx = c.left() + 10.0;
+    let hy = c.top() - 2.0;
+    let lw = 292.0;
+    // ---- chain list (left)
+    let top = c.top() + 60.0;
+    let card = Rect::from_min_max(Pos2::new(c.left() + lw + 14.0, c.top() - 8.0), Pos2::new(c.right(), c.bottom() - 2.0));
+    ui.painter().rect_filled(card, rad(7), shade(0.005));
+    ui.painter().rect_stroke(card, rad(7), Stroke::new(1.0_f32, shade(0.085)), StrokeKind::Inside);
+    let lcard = Rect::from_min_max(Pos2::new(c.left(), c.top() - 8.0), Pos2::new(c.left() + lw, c.bottom() - 2.0));
+    ui.painter().rect_filled(lcard, rad(7), shade(0.005));
+    ui.painter().rect_stroke(lcard, rad(7), Stroke::new(1.0_f32, shade(0.085)), StrokeKind::Inside);
+    for (k, (bi, name)) in [(2usize, "MAIN"), (0, "BUS 1"), (1, "BUS 2")].into_iter().enumerate() {
+        if pill_tip(ui, Rect::from_min_size(Pos2::new(hx + 92.0 * k as f32, hy), Vec2::new(88.0, 22.0)), name, bus == bi, "Every bus is its own effect chain. BUS 1 and 2 are joined as set by ROUTING; everything then goes through MAIN.") {
+            st.fx_bus = bi;
             st.fx_sel = 0;
         }
     }
-    ui.painter().text(Pos2::new(hx + 160.0, hy + 13.0), Align2::LEFT_CENTER, "ROUTING", mono(9.0), DIM());
-    enum_combo(ui, setter, &p.fx_route, "fx_route", Rect::from_min_size(Pos2::new(hx + 218.0, hy), Vec2::new(190.0, 26.0)));
-    let mut rx = hx + 430.0;
-    match p.fx_route.value() {
-        FxRoute::SplitLh => {
-            knob_s(ui, setter, &p.fx_split, "SPLIT", cell(rx, c.top() - 4.0, 56.0), "Crossover: lows go to bus 1, highs to bus 2", false);
-            rx += 64.0;
+    let splits = match p.fx_route.value() { FxRoute::SplitLh => 1, FxRoute::SplitLmh => 2, _ => 0 };
+    let rw = 272.0 - 58.0 * (1 + splits) as f32;
+    enum_combo_sz(ui, setter, &p.fx_route, "fx_route", Rect::from_min_size(Pos2::new(hx, hy + 30.0), Vec2::new(rw, 22.0)), 10.5);
+    let mut rx = hx + rw + 4.0;
+    for (n, (prm, lab, tip)) in [(&p.fx_split, "SPLIT", "Low crossover"), (&p.fx_split2, "SPLIT 2", "Mid / high crossover")].into_iter().enumerate() {
+        if n < splits {
+            crate::editor::val_box(ui, setter, prm, Rect::from_min_size(Pos2::new(rx, hy + 24.0), Vec2::new(54.0, 28.0)), lab, tip);
+            rx += 58.0;
         }
-        FxRoute::SplitLmh => {
-            knob_s(ui, setter, &p.fx_split, "LOW/MID", cell(rx, c.top() - 4.0, 56.0), "Low / mid crossover. Lows go to bus 1", false);
-            knob_s(ui, setter, &p.fx_split2, "MID/HI", cell(rx + 62.0, c.top() - 4.0, 56.0), "Mid / high crossover. Mids go to bus 2, highs stay dry", false);
-            rx += 126.0;
-        }
-        _ => {}
     }
-    knob_s(ui, setter, &p.fx2_level, "BUS 2 LEVEL", cell(rx, c.top() - 4.0, 64.0), "Level of bus 2 in the mix", false);
-    let route = match p.fx_route.value() {
-        FxRoute::Series => "bus 1, then bus 2",
-        FxRoute::Parallel => "bus 1 + bus 2 in parallel",
-        FxRoute::SplitLh => "lows > bus 1, highs > bus 2",
-        FxRoute::SplitLmh => "lows > bus 1, mids > bus 2, highs dry",
-        FxRoute::SplitMs => "mid > bus 1, side > bus 2",
-    };
-    ui.painter().text(Pos2::new(c.right() - 14.0, hdr.center().y), Align2::RIGHT_CENTER, format!("IN  >  {route}  >  OUT"), mono(9.5), DIM());
-
-    // ---- chain list (left)
-    let top = c.top() + 78.0;
-    let lw = 292.0;
-    let card = Rect::from_min_max(Pos2::new(c.left() + lw + 14.0, top - 14.0), Pos2::new(c.right(), c.bottom() - 2.0));
-    ui.painter().rect_filled(card, rad(7), shade(0.005));
-    ui.painter().rect_stroke(card, rad(7), Stroke::new(1.0_f32, shade(0.085)), StrokeKind::Inside);
-    let lcard = Rect::from_min_max(Pos2::new(c.left(), top - 14.0), Pos2::new(c.left() + lw, c.bottom() - 2.0));
-    ui.painter().rect_filled(lcard, rad(7), shade(0.005));
-    ui.painter().rect_stroke(lcard, rad(7), Stroke::new(1.0_f32, shade(0.085)), StrokeKind::Inside);
+    crate::editor::val_box(ui, setter, &p.fx2_level, Rect::from_min_size(Pos2::new(rx, hy + 24.0), Vec2::new(54.0, 28.0)), "BUS 2", "Level of bus 2 in the mix");
     let list = used(p, bus);
-    ui.painter().text(Pos2::new(c.left() + 12.0, top + 6.0), Align2::LEFT_CENTER, format!("BUS {} CHAIN   {} / {}", bus + 1, list.len(), RACK_SLOTS), mono(10.0), WHITE());
+    ui.painter().text(Pos2::new(c.left() + 12.0, top + 6.0), Align2::LEFT_CENTER, format!("{} CHAIN   {} / {}", ["BUS 1", "BUS 2", "MAIN"][bus], list.len(), RACK_SLOTS), mono(10.0), WHITE());
     let rows_top = top + 22.0;
-    let (rh, gap) = (36.0f32, 4.0f32);
+    let (rh, gap) = (20.0f32, 2.0f32);
     let row = |pos: usize| Rect::from_min_size(Pos2::new(c.left() + 10.0, rows_top + (rh + gap) * pos as f32), Vec2::new(lw - 20.0, rh));
     if st.fx_sel >= RACK_SLOTS || !list.contains(&st.fx_sel) {
         st.fx_sel = list.first().copied().unwrap_or(0);
@@ -380,6 +364,7 @@ pub fn fx_tab(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, 
     }
     if let Some(si) = clicked {
         st.fx_sel = si;
+        st.fx_scroll_to = Some(si);
     }
     if let Some(si) = toggle {
         let s = slot_of(p, bus, si);
@@ -415,119 +400,203 @@ pub fn fx_tab(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, 
         }
     }
     // ---- add button + menu
-    let add_r = Rect::from_min_size(Pos2::new(c.left() + 10.0, rows_top + (rh + gap) * list.len() as f32 + 4.0), Vec2::new(lw - 20.0, 32.0));
+    let add_r = Rect::from_min_size(Pos2::new(c.left() + 10.0, rows_top + (rh + gap) * list.len() as f32 + 4.0), Vec2::new(lw - 20.0, 22.0));
     if list.len() < RACK_SLOTS {
-        if pill_tip(ui, add_r, "+  ADD EFFECT", st.fx_menu, "Add an effect to this bus. The same effect can be added as often as you like.") {
-            st.fx_menu = !st.fx_menu;
+        use crate::menus::{Group, Item};
+        let cats: [(&str, &[usize]); 5] = [("Distortion", &[1]), ("Modulation", &[0, 2, 3, 4, 10]), ("Time / Space", &[5, 7]), ("Dynamics", &[6]), ("Tone / Utility", &[8, 9, 11])];
+        let menu: Vec<Group> = cats.iter().map(|(n, ks)| Group { name: n.to_string(), items: ks.iter().map(|&k| Item { label: fxdesc::MENU.iter().find(|m| m.0 == k).map(|m| m.1).unwrap_or("").to_string(), id: k, on: false }).collect() }).collect();
+        if let Some(kind) = crate::menus::cat_menu(ui, "fx_add", add_r, "+  ADD EFFECT", 11.5, &menu, None) {
+            if let Some(i) = add_effect(setter, p, bus, kind) {
+                st.fx_sel = i;
+                st.fx_scroll_to = Some(i);
+            }
         }
     } else {
         ui.painter().text(add_r.center(), Align2::CENTER_CENTER, "chain is full", mono(10.0), DIM());
+    }
+    // ---- chain presets: save this bus, or load a saved chain into it
+    {
+        use crate::menus::{Group, Item};
+        let by = (add_r.bottom() + 4.0).min(lcard.bottom() - 26.0);
+        let files: Vec<std::path::PathBuf> = crate::files::racks_dir().map(|d| crate::files::scan(&d, &["nyfx"]).into_iter().map(|e| e.path).collect()).unwrap_or_default();
+        let items: Vec<Item> = files.iter().enumerate().map(|(i, f)| Item { label: f.file_stem().and_then(|s| s.to_str()).unwrap_or("?").to_string(), id: i, on: false }).collect();
+        let half = (lw - 24.0) / 2.0;
+        if pill_tip(ui, Rect::from_min_size(Pos2::new(c.left() + 10.0, by), Vec2::new(half, 20.0)), "SAVE CHAIN", false, "Save the effects of this bus as a file (Racks folder)") && !list.is_empty() {
+            if let Some(dir) = crate::files::racks_dir() {
+                let names: Vec<&str> = list.iter().map(|&i| fxdesc::KIND_NAMES[(slot_of(p, bus, i).ty.value().max(1) as usize - 1).min(NKINDS - 1)]).collect();
+                let stem = crate::files::clean_name(&names.join(" + ").chars().take(48).collect::<String>());
+                let mut path = dir.join(format!("{stem}.nyfx"));
+                let mut n = 2;
+                while path.exists() {
+                    path = dir.join(format!("{stem} {n}.nyfx"));
+                    n += 1;
+                }
+                let text = rack_to_text(&list.iter().map(|&i| snap(slot_of(p, bus, i))).collect::<Vec<_>>());
+                let saved = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, text));
+                let now = ui.input(|i| i.time);
+                st.say(now, match saved { Ok(()) => format!("chain saved: {}", path.display()), Err(e) => format!("could not save the chain: {e}") });
+            }
+        }
+        let menu = [Group { name: String::new(), items }];
+        if let Some(i) = crate::menus::cat_menu(ui, "fx_rack", Rect::from_min_size(Pos2::new(c.left() + 14.0 + half, by), Vec2::new(half, 20.0)), "LOAD CHAIN", 10.5, &menu, None) {
+            if let Some(chain) = files.get(i).and_then(|f| std::fs::read_to_string(f).ok()).map(|t| rack_from_text(&t)) {
+                for k in 0..RACK_SLOTS {
+                    match chain.get(k) {
+                        Some(sn) => write(setter, slot_of(p, bus, k), sn),
+                        None => set_i(setter, &slot_of(p, bus, k).ty, 0),
+                    }
+                }
+                set_i(setter, &p.rackver, 1);
+                st.fx_sel = 0;
+                st.fx_scroll = 0.0;
+            }
+        }
     }
     if list.is_empty() {
         ui.painter().text(Pos2::new(c.left() + lw + 40.0, top + 70.0), Align2::LEFT_CENTER, "This bus has no effects yet.  Press  + ADD EFFECT  on the left.", mono(12.0), DIM());
         ui.painter().text(Pos2::new(c.left() + lw + 40.0, top + 96.0), Align2::LEFT_CENTER, "Every effect can be used several times, in any order (drag the rows to reorder).", mono(10.0), DIM());
     }
-    if st.fx_menu && list.len() < RACK_SLOTS {
-        let pos = Pos2::new(add_r.left(), add_r.bottom() + 2.0);
-        let area = egui::Area::new(egui::Id::new("fx_add_menu")).order(egui::Order::Foreground).fixed_pos(pos).show(ui.ctx(), |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.set_min_width(lw - 16.0);
-                for (kind, name, desc) in fxdesc::MENU {
-                    let resp = ui.selectable_label(false, egui::RichText::new(format!("       {name}")).font(mono(12.0))).on_hover_text(desc);
-                    fx_icon(ui.painter(), kind, Rect::from_center_size(Pos2::new(resp.rect.left() + 16.0, resp.rect.center().y), egui::Vec2::new(20.0, 12.0)), ACCENT());
-                    if resp.clicked() {
-                        if let Some(i) = add_effect(setter, p, bus, kind) {
-                            st.fx_sel = i;
-                        }
-                        st.fx_menu = false;
-                    }
-                    ui.label(egui::RichText::new(desc).font(mono(8.5)).color(DIM()));
-                    ui.add_space(2.0);
-                }
-            });
-        });
-        if area.response.clicked_elsewhere() && !ui.rect_contains_pointer(add_r) {
-            st.fx_menu = false;
+    // ---- modules (right): the whole chain, one card per effect, scrollable
+    let view = card.shrink2(Vec2::new(6.0, 5.0));
+    if list.is_empty() {
+        return view;
+    }
+    let heights: Vec<f32> = list
+        .iter()
+        .map(|&si| {
+            let s = slot_of(p, bus, si);
+            let kind = (s.ty.value().max(1) as usize - 1).min(NKINDS - 1);
+            let n = visible(kind, &slot_reals(s, kind)).len();
+            let kw = view.width() - 30.0 - if has_graph(kind) { GRAPH_W + 8.0 } else { 0.0 };
+            if n > (kw / 58.0) as usize { 134.0 } else { 104.0 }
+        })
+        .collect();
+    let offset = |k: usize| heights[..k].iter().map(|h| h + 5.0).sum::<f32>();
+    let total = offset(list.len()) - 5.0;
+    let max_scroll = (total - view.height()).max(0.0);
+    if let Some(si) = st.fx_scroll_to.take() {
+        if let Some(k) = list.iter().position(|&i| i == si) {
+            st.fx_scroll = offset(k);
         }
     }
+    // the wheel scrolls the chain, except over the knob area where it turns the knob under it
+    if ui.input(|i| i.pointer.hover_pos()).is_some_and(|q| view.contains(q) && q.x > view.right() - 360.0 || lcard.contains(q)) {
+        st.fx_scroll -= ui.input(|i| i.smooth_scroll_delta.y);
+    }
+    st.fx_scroll = st.fx_scroll.clamp(0.0, max_scroll);
+    let scroll = st.fx_scroll;
+    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(view), |ui| {
+        ui.set_clip_rect(view.intersect(ui.clip_rect()));
+        for (k, &si) in list.iter().enumerate() {
+            let cr = Rect::from_min_size(Pos2::new(view.left(), view.top() + offset(k) - scroll), Vec2::new(view.width() - 10.0, heights[k]));
+            if cr.bottom() < view.top() || cr.top() > view.bottom() {
+                continue;
+            }
+            module_card(ui, setter, p, st, bus, si, &list, cr);
+        }
+    });
+    if max_scroll > 0.0 {
+        let track = Rect::from_min_max(Pos2::new(view.right() - 6.0, view.top()), view.right_bottom());
+        let h = (view.height() * view.height() / total).max(24.0);
+        let thumb = Rect::from_min_size(Pos2::new(track.left(), track.top() + (track.height() - h) * scroll / max_scroll), Vec2::new(6.0, h));
+        let resp = ui.interact(track, egui::Id::new("fx_scrollbar"), Sense::click_and_drag());
+        if let Some(q) = resp.interact_pointer_pos() {
+            st.fx_scroll = ((q.y - track.top() - h * 0.5) / (track.height() - h).max(1.0)).clamp(0.0, 1.0) * max_scroll;
+        }
+        ui.painter().rect_filled(track, rad(3), shade(0.02));
+        ui.painter().rect_filled(thumb, rad(3), if resp.hovered() || resp.dragged() { ACCENT() } else { MID() });
+    }
+    Rect::NOTHING
+}
 
-    // ---- detail (right)
-    let dx = card.left() + 14.0;
-    let dw = card.right() - 14.0 - dx;
-    let Some(&si) = list.iter().find(|&&i| i == st.fx_sel) else {
-        return Rect::from_min_max(Pos2::new(dx, top + 130.0), Pos2::new(dx + dw, card.bottom() - 12.0));
-    };
+const GRAPH_W: f32 = 300.0;
+
+/// One effect of the chain: power, name, actions, its knobs and its picture.
+#[allow(clippy::too_many_arguments)]
+fn module_card(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, bus: usize, si: usize, list: &[usize], cr: Rect) {
     let s = slot_of(p, bus, si);
+    if s.ty.value() == 0 {
+        return;
+    }
     let kind = (s.ty.value() as usize - 1).min(NKINDS - 1);
     let ds = fxdesc::descs(kind);
     let r = slot_reals(s, kind);
     let fp = fxdesc::patch_for(kind, &r, 120.0);
-    let pos_in = list.iter().position(|&i| i == si).unwrap_or(0) + 1;
-    fx_icon(ui.painter(), kind, Rect::from_center_size(Pos2::new(dx + 12.0, top + 6.0), egui::Vec2::new(24.0, 16.0)), ACCENT());
-    ui.painter().text(Pos2::new(dx + 32.0, top + 6.0), Align2::LEFT_CENTER, fxdesc::KIND_NAMES[kind], mono(13.0), WHITE());
-    ui.painter().text(Pos2::new(dx + 130.0, top + 6.0), Align2::LEFT_CENTER, format!("effect {pos_in} of {} on bus {}", list.len(), bus + 1), mono(9.0), DIM());
-    if pill_tip(ui, Rect::from_min_size(Pos2::new(dx + 330.0, top - 5.0), Vec2::new(60.0, 22.0)), if s.on.value() { "ON" } else { "OFF" }, s.on.value(), "Effect on / off") {
-        set_b(setter, &s.on, !s.on.value());
-    }
-    if pill_tip(ui, Rect::from_min_size(Pos2::new(dx + 396.0, top - 5.0), Vec2::new(70.0, 22.0)), "RESET", false, "Back to the default settings of this effect") {
+    let sel = st.fx_sel == si;
+    ui.painter().rect_filled(cr, rad(6), shade(0.022));
+    ui.painter().rect_stroke(cr, rad(6), Stroke::new(1.0_f32, if sel { ACCENT() } else { shade(0.085) }), StrokeKind::Inside);
+    let (dx, top) = (cr.left() + 10.0, cr.top() + 14.0);
+    let on = s.on.value();
+    power_btn(ui, setter, &s.on, Pos2::new(dx + 8.0, top), "Effect on / off");
+    fx_icon(ui.painter(), kind, Rect::from_center_size(Pos2::new(dx + 34.0, top), egui::Vec2::new(22.0, 13.0)), if on { ACCENT() } else { DIM() });
+    ui.painter().text(Pos2::new(dx + 52.0, top), Align2::LEFT_CENTER, fxdesc::KIND_NAMES[kind], mono(12.0), if on { WHITE() } else { DIM() });
+    let gw = if has_graph(kind) { GRAPH_W } else { 0.0 };
+    let kw = cr.width() - 20.0 - gw - if gw > 0.0 { 8.0 } else { 0.0 };
+    let bx = dx + kw;
+    if pill_tip(ui, Rect::from_min_size(Pos2::new(bx - 156.0, top - 9.0), Vec2::new(56.0, 18.0)), "RESET", false, "Back to the default settings of this effect") {
         write(setter, s, &Snap { ty: s.ty.value(), on: s.on.value(), v: fxdesc::defaults(kind) });
     }
-    if pill_tip(ui, Rect::from_min_size(Pos2::new(dx + 472.0, top - 5.0), Vec2::new(90.0, 22.0)), "DUPLICATE", false, "Add a copy of this effect (with its settings) after it") {
-        if list.len() < RACK_SLOTS {
-            if let Some(i) = (0..RACK_SLOTS).find(|&i| slot_of(p, bus, i).ty.value() == 0) {
-                write(setter, slot_of(p, bus, i), &snap(s));
-                st.fx_sel = i;
-            }
+    if pill_tip(ui, Rect::from_min_size(Pos2::new(bx - 96.0, top - 9.0), Vec2::new(70.0, 18.0)), "DUPLICATE", false, "Add a copy of this effect (with its settings)") {
+        if let Some(i) = (0..RACK_SLOTS).find(|&i| slot_of(p, bus, i).ty.value() == 0) {
+            write(setter, slot_of(p, bus, i), &snap(s));
+            st.fx_sel = i;
         }
     }
-    ui.painter().text(Pos2::new(dx + 570.0, top + 6.0), Align2::LEFT_CENTER, fxdesc::MENU.iter().find(|m| m.0 == kind).map(|m| m.2).unwrap_or(""), mono(9.0), DIM());
+    if pill_tip(ui, Rect::from_min_size(Pos2::new(bx - 22.0, top - 9.0), Vec2::new(20.0, 18.0)), "x", false, "Remove this effect") {
+        set_i(setter, &s.ty, 0);
+    }
 
-    // knobs
+    // knobs (two rows when there are many)
     let vis = visible(kind, &r);
-    let cw = (dw / 14.0).clamp(66.0, 84.0);
-    let ky = top + 28.0;
+    let per_row = (kw / 58.0).floor().max(1.0) as usize;
+    let rows = vis.len().div_ceil(per_row).max(1);
+    let cw = (kw / vis.len().div_ceil(rows).max(1) as f32).min(86.0);
     // modulation rings only on the first effect of its kind (the engine moves that one)
     let first_of_kind = list.iter().find(|&&i| slot_of(p, bus, i).ty.value() as usize == kind + 1) == Some(&si);
     for (n, &i) in vis.iter().enumerate() {
         let d = &ds[i];
-        let x = dx + cw * n as f32;
+        let per = vis.len().div_ceil(rows);
+        let x = dx + cw * (n % per) as f32;
+        let ky = cr.top() + if rows > 1 { 28.0 + 52.0 * (n / per) as f32 } else { 30.0 };
         let prm = &s.v[i].v;
         match d.fm {
             fxdesc::Fm::Choice => {
-                ui.painter().text(Pos2::new(x + cw * 0.5, ky + 14.0), Align2::CENTER_CENTER, d.name, mono(9.5), DIM());
-                choice_combo(ui, setter, prm, d, Rect::from_min_size(Pos2::new(x + 2.0, ky + 28.0), Vec2::new(cw - 4.0, 26.0)), ("fxch", bus, si, i));
+                ui.painter().text(Pos2::new(x + cw * 0.5, ky + 8.0), Align2::CENTER_CENTER, d.name, mono(9.0), DIM());
+                choice_combo(ui, setter, prm, d, Rect::from_min_size(Pos2::new(x + 2.0, ky + 20.0), Vec2::new(cw - 4.0, 22.0)), ("fxch", bus, si, i));
             }
             fxdesc::Fm::Toggle => {
-                if pill_tip(ui, Rect::from_min_size(Pos2::new(x + 2.0, ky + 28.0), Vec2::new(cw - 4.0, 26.0)), d.name, r[i] > 0.5, d.tip) {
+                if pill_tip(ui, Rect::from_min_size(Pos2::new(x + 2.0, ky + 20.0), Vec2::new(cw - 4.0, 22.0)), d.name, r[i] > 0.5, d.tip) {
                     set_norm(setter, prm, if r[i] > 0.5 { 0.0 } else { 1.0 });
                 }
             }
             _ => {
-                if first_of_kind {
+                if first_of_kind && bus < 2 {
                     if let Some(md) = mod_dst(kind, i) {
                         mdst(if bus == 0 { md } else { md.bus2() });
                     }
                 }
                 use_desc(d);
-                knob_s(ui, setter, prm, d.name, cell(x, ky, cw), d.tip, d.min < 0.0);
+                if rows > 1 {
+                    knob_r(ui, setter, prm, d.name, cell(x, ky, cw), d.tip, d.min < 0.0, 10.0);
+                } else {
+                    knob_s(ui, setter, prm, d.name, cell(x, ky, cw), d.tip, d.min < 0.0);
+                }
             }
         }
     }
 
-    // graphs
-    let gy = ky + 92.0;
-    let gh = if has_graph(kind) { 168.0 } else { 0.0 };
-    let g = Rect::from_min_size(Pos2::new(dx, gy), Vec2::new(dw, gh));
+    // picture
+    let g = Rect::from_min_max(Pos2::new(cr.right() - 8.0 - gw, cr.top() + 8.0), Pos2::new(cr.right() - 8.0, cr.bottom() - 8.0));
     match kind {
         1 => dist_curve(ui, g, &fp),
         5 => delay_taps(ui, g, &fp),
         6 => comp_curve(ui, g, &fp),
         7 => {
-            reverb_decay(ui, Rect::from_min_size(g.min, Vec2::new(g.width(), g.height() - 0.0)), &fp);
+            reverb_decay(ui, g, &fp);
             if fp.rv_type == ReverbType::Convolve {
                 let nm = p.ir.lock().map(|gd| crate::sample::encoded_name(&gd)).unwrap_or_default();
                 let label: String = if nm.is_empty() { "LOAD IR...".to_string() } else { nm.chars().take(22).collect() };
-                if pill_tip(ui, Rect::from_min_size(Pos2::new(g.right() - 190.0, g.top() + 4.0), Vec2::new(184.0, 22.0)), &label, !nm.is_empty(), "Load an impulse response (any audio file) (room, hall, cabinet, anything). SIZE trims the tail, MIX sets the wet level. One impulse is shared by all reverbs.") {
+                if pill_tip(ui, Rect::from_min_size(Pos2::new(g.right() - 190.0, g.top() + 4.0), Vec2::new(184.0, 22.0)), &label, !nm.is_empty(), "Load an impulse response (any audio file). SIZE trims the tail, MIX sets the wet level. One impulse is shared by all reverbs.") {
                     st.open_ir();
                 }
             }
@@ -567,7 +636,6 @@ pub fn fx_tab(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, 
         11 => utility_view(ui, g, &fp),
         _ => {}
     }
-    Rect::from_min_max(Pos2::new(dx, gy + gh + if gh > 0.0 { 10.0 } else { 0.0 }), Pos2::new(dx + dw, card.bottom() - 12.0))
 }
 
 fn graph(ui: &mut Ui, g: Rect, f: impl Fn(f32) -> f32, range: (f32, f32), spec: Option<(&[f32], f32)>) {
@@ -1050,4 +1118,28 @@ fn utility_view(ui: &mut Ui, g: Rect, fp: &crate::fx::FxPatch) {
         pa.add(egui::Shape::line(pts, PathStroke::new(2.0_f32, col)));
     }
     caption(&pa, g, format!("STEREO FIELD   gain {:+.1} dB   width {:.0}%   balance {:+.0}%{}{}", fp.ut_gain, fp.ut_width * 100.0, fp.ut_pan * 100.0, if fp.ut_mono { "   MONO" } else { "" }, if fp.ut_invert { "   INVERTED" } else { "" }));
+}
+
+/// One line per effect: kind, on, knob values.
+fn rack_to_text(chain: &[Snap]) -> String {
+    chain.iter().map(|s| format!("{} {} {}\n", s.ty, u8::from(s.on), s.v.iter().map(|v| format!("{v:.5}")).collect::<Vec<_>>().join(" "))).collect()
+}
+
+fn rack_from_text(text: &str) -> Vec<Snap> {
+    text.lines()
+        .filter_map(|line| {
+            let mut it = line.split_whitespace();
+            let ty: i32 = it.next()?.parse().ok()?;
+            let on = it.next()? == "1";
+            if !(1..=NKINDS as i32).contains(&ty) {
+                return None;
+            }
+            let mut v = fxdesc::defaults(ty as usize - 1);
+            for (slot, x) in v.iter_mut().zip(it) {
+                *slot = x.parse::<f32>().ok().filter(|x| x.is_finite())?.clamp(0.0, 1.0);
+            }
+            Some(Snap { ty, on, v })
+        })
+        .take(RACK_SLOTS)
+        .collect()
 }

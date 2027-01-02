@@ -1456,6 +1456,50 @@ pub struct FxV {
     pub v: FloatParam,
 }
 
+/// Key / velocity range of one sound source (OSC MAPPING).
+#[derive(Params)]
+pub struct MapP {
+    #[id = "lo"]
+    pub lo: IntParam,
+    #[id = "hi"]
+    pub hi: IntParam,
+    #[id = "vl"]
+    pub vlo: IntParam,
+    #[id = "vh"]
+    pub vhi: IntParam,
+    /// notes outside the key range are moved into it by octaves
+    #[id = "fo"]
+    pub fold: BoolParam,
+}
+
+impl MapP {
+    pub fn new() -> Self {
+        let r = |n: &str, d: i32| IntParam::new(n.to_string(), d, IntRange::Linear { min: 0, max: 127 });
+        Self { lo: r("Map Low Key", 0), hi: r("Map High Key", 127), vlo: r("Map Low Velocity", 0), vhi: r("Map High Velocity", 127), fold: BoolParam::new("Map Fold", false) }
+    }
+}
+
+/// Output routing of one source: balance between the two filters and the sends to the FX buses.
+#[derive(Params)]
+pub struct SendP {
+    /// 0 = filter 1, 1 = filter 2 (used while the source goes to both)
+    #[id = "bl"]
+    pub bal: FloatParam,
+    #[id = "s1"]
+    pub bus1: FloatParam,
+    #[id = "s2"]
+    pub bus2: FloatParam,
+}
+
+impl SendP {
+    pub fn new() -> Self {
+        Self { bal: unit_param("Filter Balance", 0.5), bus1: unit_param("Send Bus 1", 0.0), bus2: unit_param("Send Bus 2", 0.0) }
+    }
+}
+
+/// OSC MAPPING rows.
+pub const MAP_NAMES: [&str; 6] = ["SUB", "OSC A", "OSC B", "OSC C", "NOISE", "ARP"];
+
 /// One slot of the effect rack: which effect (0 = empty, 1.. = `FX_NAMES` index + 1), on/off, and its knobs.
 #[derive(Params)]
 pub struct FxSlotP {
@@ -1725,6 +1769,9 @@ pub struct LfoParams {
     pub oneshot: BoolParam,
     #[id = "lp"]
     pub phase: FloatParam,
+    /// the phase follows the host's song position
+    #[id = "hs"]
+    pub host: BoolParam,
 }
 
 impl LfoParams {
@@ -1743,6 +1790,7 @@ impl LfoParams {
             delay: time_param("Delay", 0.5, 8000.0),
             oneshot: BoolParam::new("One Shot", false),
             phase: unit_param("Start Phase", 0.0),
+            host: BoolParam::new("Host Anchor", false),
         }
     }
 }
@@ -1881,6 +1929,34 @@ pub struct SynthParams {
 
     #[id = "vm"]
     pub vmode: EnumParam<VoiceMode>,
+    /// LEGATO without MONO: a note played while another is held carries its envelopes on
+    #[id = "plg"]
+    pub poly_legato: BoolParam,
+    /// SUB, OSC A, B, C, NOISE
+    #[nested(array, group = "Output")]
+    pub out: [SendP; 5],
+    #[id = "non"]
+    pub noise_on: BoolParam,
+    #[nested(array, group = "Mapping")]
+    pub map: [MapP; 6],
+    /// BEND down follows BEND up
+    #[id = "bdl"]
+    pub bend_link: BoolParam,
+    /// bend range downwards in semitones, used while the link is off
+    #[id = "bdn"]
+    pub bend_dn: IntParam,
+    /// portamento on every note (off = only between overlapping notes)
+    #[id = "pta"]
+    pub porta_always: BoolParam,
+    /// portamento time is per octave
+    #[id = "pts"]
+    pub porta_scaled: BoolParam,
+    #[id = "ptc"]
+    pub porta_curve: FloatParam,
+    #[id = "vmc"]
+    pub velo_curve: FloatParam,
+    #[id = "nmc"]
+    pub note_curve: FloatParam,
     #[id = "gl"]
     pub glide: FloatParam,
     #[id = "pb"]
@@ -1913,9 +1989,9 @@ pub struct SynthParams {
     // ---- effects: two busses (each a full rack), routing between them
     #[nested(group = "FX")]
     pub fx: FxBank,
-    /// Effect rack: slots 0..RACK_SLOTS = bus 1, the rest bus 2.
+    /// Effect rack: slots 0..RACK_SLOTS = bus 1, then bus 2, then the MAIN bus.
     #[nested(array, group = "FX Rack")]
-    pub rk: [FxSlotP; 2 * RACK_SLOTS],
+    pub rk: [FxSlotP; 3 * RACK_SLOTS],
     /// 0 = the effects still live in the old fixed banks (old presets), 1 = the rack is in use.
     #[id = "fxrv"]
     pub rackver: IntParam,
@@ -2039,6 +2115,17 @@ impl Default for SynthParams {
             macro7: unit_param("Macro 7", 0.0),
             macro8: unit_param("Macro 8", 0.0),
             vmode: EnumParam::new("Voice Mode", VoiceMode::Poly),
+            poly_legato: BoolParam::new("Poly Legato", false),
+            out: std::array::from_fn(|_| SendP::new()),
+            noise_on: BoolParam::new("Noise On", true),
+            map: std::array::from_fn(|_| MapP::new()),
+            bend_link: BoolParam::new("Bend Link", true),
+            bend_dn: IntParam::new("Bend Down", 2, IntRange::Linear { min: 0, max: 48 }),
+            porta_always: BoolParam::new("Porta Always", true),
+            porta_scaled: BoolParam::new("Porta Scaled", false),
+            porta_curve: FloatParam::new("Porta Curve", 0.0, FloatRange::Linear { min: -1.0, max: 1.0 }),
+            velo_curve: FloatParam::new("Velocity Mod Curve", 0.0, FloatRange::Linear { min: -1.0, max: 1.0 }),
+            note_curve: FloatParam::new("Note Mod Curve", 0.0, FloatRange::Linear { min: -1.0, max: 1.0 }),
             glide: FloatParam::new("Glide", 0.5, FloatRange::Skewed { min: 0.5, max: 2000.0, factor: FloatRange::skew_factor(-2.5) })
                 .with_unit(" ms")
                 .with_value_to_string(formatters::v2s_f32_rounded(0)),
