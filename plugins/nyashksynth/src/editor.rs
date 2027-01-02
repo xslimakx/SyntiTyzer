@@ -3565,113 +3565,133 @@ fn clip_tab(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, meters: &Meters,
 // ===================================================================== settings tab
 
 fn settings_tab(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, meters: &Meters, st: &mut Gui, c: Rect) {
-    let head = |ui: &mut Ui, x: f32, t: &str| {
-        ui.painter().text(Pos2::new(x, c.top() + 6.0), Align2::LEFT_CENTER, t, mono(10.5), WHITE());
-    };
-    // three quiet cards: sound & tuning | MIDI / play | bindings
-    for (cx, cwid, chh) in [(c.left() - 6.0, 436.0, 500.0), (c.left() + 440.0, 312.0, 500.0), (c.left() + 760.0, c.width() - 760.0 + 6.0, 500.0)] {
-        let r = Rect::from_min_size(Pos2::new(cx, c.top() - 8.0), Vec2::new(cwid, chh));
-        ui.painter().rect_filled(r, rad(7), shade(0.005));
+    let card = |ui: &mut Ui, r: Rect, title: &str| {
+        ui.painter().rect_filled(r, rad(7), shade(0.012));
         ui.painter().rect_stroke(r, rad(7), Stroke::new(1.0_f32, shade(0.085)), StrokeKind::Inside);
-    }
+        ui.painter().text(Pos2::new(r.left() + 16.0, r.top() + 18.0), Align2::LEFT_CENTER, title, mono(12.0), WHITE());
+        ui.painter().hline(r.left() + 12.0..=r.right() - 12.0, r.top() + 34.0, Stroke::new(1.0_f32, LINE()));
+    };
+    let label = |ui: &mut Ui, x: f32, y: f32, t: &str| {
+        ui.painter().text(Pos2::new(x, y), Align2::LEFT_CENTER, t, mono(10.0), DIM());
+    };
+    let note = |ui: &mut Ui, x: f32, y: f32, t: &str| {
+        ui.painter().text(Pos2::new(x, y), Align2::LEFT_TOP, t, mono(9.5), DIM());
+    };
+    const KEYS: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+    // three cards on top, two under them
+    let gap = 10.0;
+    let cw = (c.width() - gap * 2.0) / 3.0;
+    let (h1, h2) = (318.0, c.height() - 318.0 - gap);
+    let r1 = |k: usize| Rect::from_min_size(Pos2::new(c.left() + (cw + gap) * k as f32, c.top()), Vec2::new(cw, h1));
+    let y2 = c.top() + h1 + gap;
+    let midi = Rect::from_min_size(Pos2::new(c.left(), y2), Vec2::new(cw, h2));
+    let binds = Rect::from_min_max(Pos2::new(midi.right() + gap, y2), Pos2::new(c.right(), y2 + h2));
+
     // ---------------- tuning
-    let x0 = c.left() + 8.0;
-    head(ui, x0, "TUNING");
-    knob_s(ui, setter, &p.a4, "A4 (Hz)", cell(x0, c.top() + 22.0, 74.0), "Reference pitch of A4: 440 Hz is standard, 432 Hz for \"Verdi tuning\"", false);
-    knob_s(ui, setter, &p.tune, "FINE (ct)", cell(x0 + 78.0, c.top() + 22.0, 74.0), "Master fine tune in cents (same as TUNE in the bottom strip)", true);
+    let r = r1(0);
+    card(ui, r, "TUNING");
+    let (x0, y0) = (r.left() + 16.0, r.top() + 44.0);
+    knob_s(ui, setter, &p.a4, "A4 (Hz)", cell(x0, y0, 84.0), "Reference pitch of A4: 440 Hz is standard", false);
+    knob_s(ui, setter, &p.tune, "FINE (ct)", cell(x0 + 92.0, y0, 84.0), "Master fine tune in cents", true);
     for (k, hz) in [432.0f32, 440.0, 442.0, 444.0].iter().enumerate() {
-        if pill_tip(ui, Rect::from_min_size(Pos2::new(x0 + 164.0 + 48.0 * (k % 2) as f32, c.top() + 26.0 + 26.0 * (k / 2) as f32), Vec2::new(44.0, 22.0)), &format!("{hz:.0}"), (p.a4.value() - hz).abs() < 0.05, "Set the A4 reference") {
+        if pill_tip(ui, Rect::from_min_size(Pos2::new(x0 + 200.0 + 58.0 * (k % 2) as f32, y0 + 6.0 + 28.0 * (k / 2) as f32), Vec2::new(54.0, 24.0)), &format!("{hz:.0}"), (p.a4.value() - hz).abs() < 0.05, "Set the A4 reference") {
             set_f(setter, &p.a4, *hz);
         }
     }
-    ui.painter().text(Pos2::new(x0, c.top() + 100.0), Align2::LEFT_CENTER, "SCALE", mono(9.5), DIM());
-    enum_combo(ui, setter, &p.tuning, "tuning_scale", Rect::from_min_size(Pos2::new(x0 + 48.0, c.top() + 88.0), Vec2::new(170.0, 24.0)));
-    ui.painter().text(Pos2::new(x0, c.top() + 128.0), Align2::LEFT_CENTER, "ROOT", mono(9.5), DIM());
-    for (k, nm) in ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"].iter().enumerate() {
-        if pill(ui, Rect::from_min_size(Pos2::new(x0 + 48.0 + 26.0 * k as f32, c.top() + 117.0), Vec2::new(24.0, 22.0)), nm, p.tun_root.value() == k as i32) {
+    label(ui, x0, y0 + 88.0, "TEMPERAMENT");
+    enum_combo(ui, setter, &p.tuning, "tuning_scale", Rect::from_min_size(Pos2::new(x0 + 100.0, y0 + 76.0), Vec2::new(220.0, 24.0)));
+    let kw = (r.width() - 32.0) / 12.0;
+    for (k, nm) in KEYS.iter().enumerate() {
+        if pill(ui, Rect::from_min_size(Pos2::new(x0 + kw * k as f32, y0 + 112.0), Vec2::new(kw - 2.0, 22.0)), nm, p.tun_root.value() == k as i32) {
             set_i(setter, &p.tun_root, k as i32);
         }
     }
     // deviation bars (cents vs equal temperament)
     let dev = p.tuning.value().cents();
-    let br = Rect::from_min_size(Pos2::new(x0 + 48.0, c.top() + 146.0), Vec2::new(312.0, 70.0));
+    let br = Rect::from_min_size(Pos2::new(x0, y0 + 144.0), Vec2::new(r.width() - 32.0, 96.0));
     dark_box(ui, br);
     for k in 0..12 {
-        let bx = br.left() + 6.0 + 25.0 * k as f32;
+        let bx = br.left() + kw * k as f32;
         let v = (dev[k] / 25.0).clamp(-1.0, 1.0);
         let mid = br.center().y;
-        let h = (br.height() * 0.42) * v;
-        ui.painter().rect_filled(Rect::from_min_max(Pos2::new(bx, mid.min(mid - h)), Pos2::new(bx + 18.0, mid.max(mid - h) + 1.0)), rad(2), WHITE());
-        ui.painter().text(Pos2::new(bx + 9.0, br.bottom() - 7.0), Align2::CENTER_CENTER, format!("{:+.0}", dev[k]), mono(7.5), DIM());
+        let h = (br.height() * 0.38) * v;
+        ui.painter().rect_filled(Rect::from_min_max(Pos2::new(bx + 6.0, mid.min(mid - h)), Pos2::new(bx + kw - 6.0, mid.max(mid - h) + 1.0)), rad(2), ACCENT());
+        ui.painter().text(Pos2::new(bx + kw * 0.5, br.bottom() - 9.0), Align2::CENTER_CENTER, format!("{:+.0}", dev[k]), mono(8.5), DIM());
     }
-    ui.painter().text(Pos2::new(x0, c.top() + 180.0), Align2::LEFT_CENTER, "cents vs.", mono(8.5), DIM());
-    ui.painter().text(Pos2::new(x0, c.top() + 192.0), Align2::LEFT_CENTER, "12-TET", mono(8.5), DIM());
-    // ---------------- MIDI / performance
-    let x1 = c.left() + 452.0;
-    head(ui, x1, "MIDI / PLAY");
-    ui.painter().text(Pos2::new(x1, c.top() + 40.0), Align2::LEFT_CENTER, "CHANNEL", mono(9.5), DIM());
-    spinner(ui, setter, &p.midi_ch, Rect::from_min_size(Pos2::new(x1 + 66.0, c.top() + 29.0), Vec2::new(54.0, 22.0)), "midi_ch", "MIDI channel to listen to (0 = all channels)");
-    ui.painter().text(Pos2::new(x1 + 130.0, c.top() + 40.0), Align2::LEFT_CENTER, if p.midi_ch.value() == 0 { "OMNI" } else { "" }, mono(9.5), WHITE());
-    knob_s(ui, setter, &p.vel_curve, "VEL CURVE", cell(x1, c.top() + 62.0, 78.0), "Velocity response: negative = you have to hit harder, positive = soft playing is already loud", true);
-    knob_s(ui, setter, &p.bend, "BEND RANGE", cell(x1 + 80.0, c.top() + 62.0, 78.0), "Pitch-bend range in semitones", false);
-    knob_s(ui, setter, &p.glide, "GLIDE", cell(x1 + 160.0, c.top() + 62.0, 78.0), "Portamento time", false);
-    {
-        let on = p.midi_out.value();
-        if pill_tip(ui, Rect::from_min_size(Pos2::new(x1, c.top() + 132.0), Vec2::new(110.0, 24.0)), if on { "MIDI OUT ON" } else { "MIDI OUT OFF" }, on, "Send the notes made by the arpeggiator and the clip sequencer to the host as MIDI, so they can drive another instrument.") {
-            set_b(setter, &p.midi_out, !on);
-        }
-    }
-    {
-        let on = p.show_wheels.value();
-        if pill_tip(ui, Rect::from_min_size(Pos2::new(x1 + 120.0, c.top() + 132.0), Vec2::new(150.0, 24.0)), if on { "WHEELS: SHOWN" } else { "WHEELS: HIDDEN" }, on, "Show the on-screen OCT / SEMI spinners and pitch / mod wheels left of the keyboard. Off = the keyboard gets the full width (your MIDI keyboard has its own).") {
-            set_b(setter, &p.show_wheels, !on);
-        }
-        ui.painter().text(Pos2::new(x1, c.top() + 208.0), Align2::LEFT_CENTER, "KEYBOARD", mono(9.5), DIM());
-        ui.painter().text(Pos2::new(x1 + 74.0, c.top() + 208.0), Align2::LEFT_CENTER, "OCT", mono(9.5), DIM());
-        spinner(ui, setter, &p.kb_octave, Rect::from_min_size(Pos2::new(x1 + 104.0, c.top() + 197.0), Vec2::new(54.0, 22.0)), "kb_oct_s", "Keyboard octave shift (affects MIDI input and the on-screen keys)");
-        ui.painter().text(Pos2::new(x1 + 172.0, c.top() + 208.0), Align2::LEFT_CENTER, "SEMI", mono(9.5), DIM());
-        spinner(ui, setter, &p.kb_transpose, Rect::from_min_size(Pos2::new(x1 + 206.0, c.top() + 197.0), Vec2::new(54.0, 22.0)), "kb_semi_s", "Transpose in semitones (affects MIDI input and the on-screen keys)");
-    }
-    // ---------------- sound quality
-    let qt = c.top() + 360.0;
-    ui.painter().text(Pos2::new(x0, qt - 6.0), Align2::LEFT_CENTER, "SOUND QUALITY", mono(10.5), WHITE());
-    ui.painter().text(Pos2::new(x0, qt + 22.0), Align2::LEFT_CENTER, "OSC OVERSAMPLING", mono(9.5), DIM());
-    enum_combo(ui, setter, &p.quality, "osc_quality", Rect::from_min_size(Pos2::new(x0 + 140.0, qt + 10.0), Vec2::new(190.0, 24.0)));
-    ui.painter().text(
-        Pos2::new(x0, qt + 46.0),
-        Align2::LEFT_TOP,
-        "Warps that make new harmonics (FM, sync, fold, bend)\nalias unless the oscillator runs faster internally.\nAUTO: x2 for light warps, x4 for FM / sync / fold.\nMAX (x8) is for rendering. Every step doubles the\noscillator cost; filter and effects are not affected.",
-        mono(8.5),
-        DIM(),
-    );
-    // key lock
-    let kt = c.top() + 250.0;
-    ui.painter().text(Pos2::new(x0, kt - 14.0), Align2::LEFT_CENTER, "KEY LOCK", mono(10.5), WHITE());
-    ui.painter().text(Pos2::new(x0, kt + 11.0), Align2::LEFT_CENTER, "SCALE", mono(9.5), DIM());
-    enum_combo(ui, setter, &p.key_scale, "key_scale", Rect::from_min_size(Pos2::new(x0 + 48.0, kt), Vec2::new(170.0, 24.0)));
-    ui.painter().text(Pos2::new(x0, kt + 40.0), Align2::LEFT_CENTER, "ROOT", mono(9.5), DIM());
-    for (k, nm) in ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"].iter().enumerate() {
-        if pill(ui, Rect::from_min_size(Pos2::new(x0 + 48.0 + 26.0 * k as f32, kt + 29.0), Vec2::new(24.0, 22.0)), nm, p.key_root.value() == k as i32) {
+    label(ui, x0, br.bottom() + 12.0, "cents away from equal temperament, per key");
+
+    // ---------------- key lock
+    let r = r1(1);
+    card(ui, r, "KEY LOCK");
+    let (x0, y0) = (r.left() + 16.0, r.top() + 44.0);
+    label(ui, x0, y0 + 12.0, "SCALE");
+    enum_combo(ui, setter, &p.key_scale, "key_scale", Rect::from_min_size(Pos2::new(x0 + 60.0, y0), Vec2::new(240.0, 24.0)));
+    label(ui, x0, y0 + 46.0, "ROOT");
+    let kw = (r.width() - 32.0) / 12.0;
+    for (k, nm) in KEYS.iter().enumerate() {
+        if pill(ui, Rect::from_min_size(Pos2::new(x0 + kw * k as f32, y0 + 58.0), Vec2::new(kw - 2.0, 24.0)), nm, p.key_root.value() == k as i32) {
             set_i(setter, &p.key_root, k as i32);
         }
     }
-    ui.painter().text(Pos2::new(x0, kt + 66.0), Align2::LEFT_TOP, "Key lock moves every incoming note to the nearest note of the scale,\nso wrong keys can not happen (also feeds the arpeggiator and clips).", mono(8.5), DIM());
-    ui.painter().text(Pos2::new(x1, c.top() + 232.0), Align2::LEFT_TOP, "Transpose / octave: the OCT and SEMI spinners above.\nMod wheel = CC1, sustain = CC64; aftertouch and\npitch bend are always on.\nCtrl+Z / Ctrl+Y: undo / redo.\nRight-click a modulated knob: list of its sources\n(amount, bipolar, remove each one).\nMIDI-learnable: every knob, slider and the OCT / SEMI\nspinners (switch on MIDI LEARN, click it, move a CC).", mono(8.5), DIM());
+    // one octave that shows which notes the lock lets through
+    let keys = Rect::from_min_size(Pos2::new(x0, y0 + 96.0), Vec2::new(r.width() - 32.0, 110.0));
+    let scale = p.key_scale.value();
+    let root = p.key_root.value();
+    let ww = keys.width() / 7.0;
+    let pa = ui.painter().clone();
+    let paint = |n: i32, kr: Rect, base: Color32| {
+        let inside = scale.quantize(60 + n as u8, root) == 60 + n as u8;
+        pa.rect_filled(kr, rad(3), if inside { base } else { mix(base, shade(0.18), 0.75) });
+        if inside && scale != ScaleType::Off {
+            pa.circle_filled(Pos2::new(kr.center().x, kr.bottom() - 10.0), 3.5, ACCENT());
+        }
+    };
+    for (i, n) in [0, 2, 4, 5, 7, 9, 11].iter().enumerate() {
+        paint(*n, Rect::from_min_size(Pos2::new(keys.left() + ww * i as f32 + 1.0, keys.top()), Vec2::new(ww - 2.0, keys.height())), shade(0.80));
+    }
+    for (n, at) in [(1, 1.0f32), (3, 2.0), (6, 4.0), (8, 5.0), (10, 6.0)] {
+        paint(n, Rect::from_min_size(Pos2::new(keys.left() + ww * at - ww * 0.3, keys.top()), Vec2::new(ww * 0.6, keys.height() * 0.6)), shade(0.02));
+    }
+    note(ui, x0, keys.bottom() + 10.0, "Every incoming note moves to the nearest note of the scale\n(the arpeggiator and clips follow it too).");
+
+    // ---------------- sound quality and hints
+    let r = r1(2);
+    card(ui, r, "SOUND QUALITY");
+    let (x0, y0) = (r.left() + 16.0, r.top() + 44.0);
+    label(ui, x0, y0 + 12.0, "OSC OVERSAMPLING");
+    enum_combo(ui, setter, &p.quality, "osc_quality", Rect::from_min_size(Pos2::new(x0 + 140.0, y0), Vec2::new(220.0, 24.0)));
+    note(ui, x0, y0 + 38.0, "Warps that make new harmonics (FM, sync, fold, bend)\nalias unless the oscillator runs faster internally.\nAUTO: x2 for light warps, x4 for FM / sync / fold.\nMAX (x8) is for rendering; each step doubles the cost.");
+    ui.painter().text(Pos2::new(x0, y0 + 126.0), Align2::LEFT_CENTER, "HANDY", mono(10.5), WHITE());
+    note(ui, x0, y0 + 142.0, "Ctrl+Z / Ctrl+Y: undo and redo.\nRight-click a knob: its modulation sources.\nDouble-click a knob: back to default.\nShift+drag: fine adjustment.");
+
+    // ---------------- MIDI
+    card(ui, midi, "MIDI / PLAY");
+    let (x0, y0) = (midi.left() + 16.0, midi.top() + 44.0);
+    label(ui, x0, y0 + 12.0, "CHANNEL");
+    spinner(ui, setter, &p.midi_ch, Rect::from_min_size(Pos2::new(x0 + 70.0, y0 + 1.0), Vec2::new(58.0, 22.0)), "midi_ch", "MIDI channel to listen to (0 = all channels)");
+    ui.painter().text(Pos2::new(x0 + 138.0, y0 + 12.0), Align2::LEFT_CENTER, if p.midi_ch.value() == 0 { "all channels" } else { "" }, mono(10.0), WHITE());
+    knob_s(ui, setter, &p.vel_curve, "VEL CURVE", cell(x0, y0 + 38.0, 84.0), "Velocity response: negative = you have to hit harder, positive = soft playing is already loud", true);
+    let on = p.midi_out.value();
+    if pill_tip(ui, Rect::from_min_size(Pos2::new(x0 + 110.0, y0 + 54.0), Vec2::new(150.0, 26.0)), if on { "MIDI OUT ON" } else { "MIDI OUT OFF" }, on, "Send the notes made by the arpeggiator and the clip sequencer to the host as MIDI.") {
+        set_b(setter, &p.midi_out, !on);
+    }
+    note(ui, x0, y0 + 122.0, "Mod wheel = CC1, sustain = CC64;\naftertouch and pitch bend are always on.\nBend range and portamento are beside the keyboard.");
+
     // ---------------- MIDI bindings list
-    let x2 = c.left() + 772.0;
-    head(ui, x2, "MIDI BINDINGS (learned CCs)");
+    card(ui, binds, "MIDI BINDINGS (learned controllers)");
+    let x2 = binds.left() + 16.0;
     let txt = p.cc_map.lock().map(|g| g.clone()).unwrap_or_default();
     let entries: Vec<(u8, String)> = txt.split(';').filter_map(|s| s.split_once('=').and_then(|(c, id)| c.trim().parse::<u8>().ok().map(|c| (c, id.trim().to_string())))).collect();
     if st.pmap.is_empty() {
         st.pmap = p.param_map().into_iter().map(|(id, ptr, _)| (id, ptr)).collect();
     }
     if entries.is_empty() {
-        ui.painter().text(Pos2::new(x2, c.top() + 40.0), Align2::LEFT_TOP, "Nothing bound yet.\nSwitch on MIDI LEARN in the header, click a knob,\nthen move a control on your keyboard.", mono(9.0), DIM());
+        ui.painter().text(Pos2::new(x2, y2 + 44.0), Align2::LEFT_TOP, "Nothing bound yet.\nSwitch on MIDI LEARN in the header, click a knob,\nthen move a control on your keyboard.", mono(9.0), DIM());
     }
     let mut remove: Option<String> = None;
-    for (k, (cc, id)) in entries.iter().take(28).enumerate() {
-        let (colx, row) = (x2 + 340.0 * (k / 14) as f32, k % 14);
-        let y = c.top() + 24.0 + 21.0 * row as f32;
+    for (k, (cc, id)) in entries.iter().take(24).enumerate() {
+        let (colx, row) = (x2 + 340.0 * (k / 12) as f32, k % 12);
+        let y = y2 + 34.0 + 21.0 * row as f32;
         let name = st.pmap.iter().find(|(pid, _)| pid == id).map(|(_, ptr)| unsafe { ptr.name().to_string() }).unwrap_or_else(|| id.clone());
         let name: String = if name.chars().count() > 30 { name.chars().take(29).collect::<String>() + "~" } else { name };
         ui.painter().text(Pos2::new(colx, y + 9.0), Align2::LEFT_CENTER, format!("CC {cc:<3} -> {name}"), mono(9.5), WHITE());
@@ -3679,8 +3699,8 @@ fn settings_tab(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, meters: &Met
             remove = Some(id.clone());
         }
     }
-    if entries.len() > 28 {
-        ui.painter().text(Pos2::new(x2, c.top() + 24.0 + 21.0 * 14.0 + 8.0), Align2::LEFT_CENTER, format!("+ {} more (CLEAR in the header removes all)", entries.len() - 28), mono(9.0), DIM());
+    if entries.len() > 24 {
+        ui.painter().text(Pos2::new(x2, y2 + 34.0 + 21.0 * 12.0 + 8.0), Align2::LEFT_CENTER, format!("+ {} more (CLEAR in the header removes all)", entries.len() - 24), mono(9.0), DIM());
     }
     if let Some(id) = remove {
         let rest: Vec<String> = entries.iter().filter(|(_, i)| *i != id).map(|(c, i)| format!("{c}={i}")).collect();
