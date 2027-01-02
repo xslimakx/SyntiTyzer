@@ -222,7 +222,13 @@ thread_local! {
     static MC: RefCell<ModCtx> = RefCell::new(ModCtx { params: None, rects: Vec::new(), drag: None, drag_label: String::new(), drag_pos: None, prev_rects: Vec::new(), hover_dst: None, live: [0.0; N_SRC], learn_on: false, learn_target: None, learn_click: None, learn_unbind: None, bound: Vec::new() });
     static NEXT_DST: Cell<usize> = Cell::new(0);
     static NEXT_DESC: Cell<Option<&'static crate::fxdesc::D>> = Cell::new(None);
+    static NEXT_TEXT: Cell<Option<&'static str>> = Cell::new(None);
     static FLASH: Cell<(usize, f64)> = Cell::new((0, 0.0));
+}
+
+/// The next knob shows this instead of its own value (a time locked to a note length).
+pub fn next_value_text(s: Option<&'static str>) {
+    NEXT_TEXT.with(|c| c.set(s));
 }
 
 pub fn begin_frame(p: &Arc<SynthParams>, live: [f32; N_SRC]) {
@@ -483,6 +489,7 @@ fn knob_impl<P: Param>(ui: &mut Ui, setter: &ParamSetter, p: &P, label: &str, ce
     let c = Pos2::new(cell.center().x, cell.top() + r + 3.0);
     let dst = NEXT_DST.with(|d| d.replace(0));
     let desc = NEXT_DESC.with(|d| d.take());
+    let fixed_text = NEXT_TEXT.with(|d| d.take());
     let mods = if dst != 0 { mods_for(dst) } else { Vec::new() };
     // the knob takes the whole square; a modulated knob also gets the band of its modulation
     // rings around it (only there does a drag change a modulation amount), kept inside its cell
@@ -786,6 +793,7 @@ fn knob_impl<P: Param>(ui: &mut Ui, setter: &ParamSetter, p: &P, label: &str, ce
         Some(d) => d.text(norm),
         None => p.normalized_value_to_string(norm, true),
     };
+    let val = fixed_text.map(str::to_string).unwrap_or(val);
     let vr = if compact {
         Rect::from_center_size(Pos2::new(cell.center().x, c.y + r + 10.0), Vec2::new((cell.width() - 4.0).min(58.0), 14.0))
     } else {

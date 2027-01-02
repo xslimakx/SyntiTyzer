@@ -58,6 +58,8 @@ pub struct Shared {
     /// wavetable, sample or impulse response can be megabytes): the GUI drops them. The vectors
     /// have room reserved up front, the audio thread only pushes with `try_lock`.
     pub trash: std::sync::Mutex<Trash>,
+    /// A sound picked in the file panel, waiting for the audio thread to play it (empty = stop).
+    pub preview: std::sync::Mutex<Option<Arc<Vec<f32>>>>,
 }
 
 pub struct Trash {
@@ -94,7 +96,7 @@ impl Shared {
 
 impl Shared {
     pub fn new() -> Self {
-        Self { waves: [Slot::new(), Slot::new(), Slot::new()], noise: Slot::new(), ir: Slot::new(), fs: std::sync::atomic::AtomicU32::new(44100), smp: [Slot::new(), Slot::new(), Slot::new()], ms: [Slot::new(), Slot::new(), Slot::new()], lfo: std::array::from_fn(|_| Slot::new()), version: std::sync::atomic::AtomicU32::new(0), trash: std::sync::Mutex::new(Trash { patches: Vec::with_capacity(32), irs: Vec::with_capacity(8) }) }
+        Self { waves: [Slot::new(), Slot::new(), Slot::new()], noise: Slot::new(), ir: Slot::new(), fs: std::sync::atomic::AtomicU32::new(44100), smp: [Slot::new(), Slot::new(), Slot::new()], ms: [Slot::new(), Slot::new(), Slot::new()], lfo: std::array::from_fn(|_| Slot::new()), version: std::sync::atomic::AtomicU32::new(0), trash: std::sync::Mutex::new(Trash { patches: Vec::with_capacity(32), irs: Vec::with_capacity(8) }), preview: std::sync::Mutex::new(None) }
     }
 
     pub fn build_ir(&self, n: &NSample) -> crate::convolve::ConvIr {

@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Colour slots of a theme.
-pub const N_COL: usize = 22;
+pub const N_COL: usize = 28;
 pub mod k {
     pub const BG: usize = 0;
     pub const PANEL: usize = 1;
@@ -40,6 +40,13 @@ pub mod k {
     // added in 1.1: own colours for OSC B and C (default: the OSC A colour)
     pub const OSC_B: usize = 20;
     pub const OSC_C: usize = 21;
+    // the keyboards (added in 1.0.0)
+    pub const KEY_WHITE: usize = 22;
+    pub const KEY_BLACK: usize = 23;
+    pub const KEY_SCALE: usize = 24;
+    pub const KEY_ROOT: usize = 25;
+    pub const KEY_DOWN: usize = 26;
+    pub const MAPPING: usize = 27;
 }
 
 /// Picture slots: the window and every module on its own.
@@ -78,7 +85,7 @@ pub const PICS: [(&str, &str); pic::N] = [
     ("mix", "MIX PAGE"),
     ("fx", "FX PAGE"),
     ("matrix", "MATRIX PAGE"),
-    ("seq", "SEQ PAGE"),
+    ("seq", "CLIP / ARP PAGE"),
     ("global", "GLOBAL PAGE"),
 ];
 /// Picture keys of 1.1.0 theme files (one picture per colour category) -> today's slots.
@@ -120,9 +127,15 @@ pub const SLOTS: [(&str, &str, &str); N_COL] = [
     ("seq", "ARP / SEQ", "Arpeggiator and clip sequencer"),
     ("osc_b", "OSC B", "Oscillator B"),
     ("osc_c", "OSC C", "Oscillator C"),
+    ("key_white", "WHITE KEYS", "White keys of the on-screen keyboards"),
+    ("key_black", "BLACK KEYS", "Black keys of the on-screen keyboards"),
+    ("key_scale", "SCALE NOTES", "Marks the notes of the chosen KEY / SCALE on the keyboard"),
+    ("key_root", "ROOT NOTE", "Marks the root note of the chosen KEY"),
+    ("key_down", "PRESSED KEY", "A key that is sounding"),
+    ("mapping", "OSC MAPPING", "Bars and keys of the OSC MAPPING window"),
 ];
 /// Order of the colours on the theme page (the three oscillators together).
-pub const SLOT_ORDER: [usize; N_COL] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 20, 21, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
+pub const SLOT_ORDER: [usize; N_COL] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 20, 21, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 22, 23, 24, 25, 26, 27];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pal {
@@ -131,6 +144,8 @@ pub struct Pal {
     pub round: f32,
     /// false: every module uses ACCENT
     pub by_cat: bool,
+    /// strength of the scale marks on the keyboard, 0 = none
+    pub scale_hl: f32,
     /// opacity of the module panels (below 1 the background picture shows through)
     pub alpha: f32,
     /// darkening of the background picture, 0 = as it is
@@ -201,6 +216,21 @@ fn greys(bg: Color32, panel: Color32, panel2: Color32, line: Color32, text: Colo
     [bg, panel, panel2, line, text, dim, mid]
 }
 
+/// The keyboard colours a theme does not name follow its greys and module colours.
+fn key_defaults(c: &mut [Color32; N_COL], have: [bool; 6]) {
+    let (bg, text) = (c[k::BG], c[k::TEXT]);
+    let ramp = |t: f32| {
+        let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round().clamp(0.0, 255.0) as u8;
+        rgb(l(bg.r(), text.r()), l(bg.g(), text.g()), l(bg.b(), text.b()))
+    };
+    let auto = [ramp(0.889), ramp(0.0), c[k::VOICE], c[k::SEQ], ramp(0.45), c[k::ENV]];
+    for (i, col) in auto.into_iter().enumerate() {
+        if !have[i] {
+            c[k::KEY_WHITE + i] = col;
+        }
+    }
+}
+
 fn make(g: [Color32; 7], accent: Color32, modc: Color32, cats: [Color32; 11], round: f32, by_cat: bool) -> Pal {
     let mut c = [Color32::BLACK; N_COL];
     c[..7].copy_from_slice(&g);
@@ -209,7 +239,8 @@ fn make(g: [Color32; 7], accent: Color32, modc: Color32, cats: [Color32; 11], ro
     c[9..20].copy_from_slice(&cats);
     c[k::OSC_B] = cats[0];
     c[k::OSC_C] = cats[0];
-    Pal { c, round, by_cat, alpha: 1.0, dim: 0.55, soft: 0.25, mod_img: 0.3, pic_a: [1.0; pic::N] }
+    key_defaults(&mut c, [false; 6]);
+    Pal { c, scale_hl: 0.8, round, by_cat, alpha: 1.0, dim: 0.55, soft: 0.25, mod_img: 0.3, pic_a: [1.0; pic::N] }
 }
 
 pub fn builtins() -> Vec<Theme> {
@@ -309,6 +340,7 @@ pub fn to_text(pal: &Pal) -> String {
     for (i, (key, _, tip)) in SLOTS.iter().enumerate() {
         t.push_str(&format!("{key:<11} = {}   # {tip}\n", hex(pal.c[i])));
     }
+    t.push_str(&format!("scale_marks = {:.2}   # strength of the scale notes on the keyboard\n", pal.scale_hl));
     t.push_str(&format!("roundness   = {:.2}   # 0 = square corners, 1 = normal, 2 = very round\n", pal.round));
     t.push_str(&format!("by_category = {}   # 1 = every module type has its own colour, 0 = ACCENT everywhere\n", pal.by_cat as u8));
     t.push_str(&format!("panel_alpha = {:.2}   # opacity of the modules over the background picture\n", pal.alpha));
@@ -384,6 +416,7 @@ pub fn from_text_full(txt: &str) -> (Pal, Imgs) {
 pub fn from_text(txt: &str) -> Pal {
     let mut pal = Pal::default();
     let (mut have_b, mut have_c) = (false, false);
+    let mut have_keys = [false; 6];
     for line in txt.lines() {
         if line.trim_start().starts_with('#') {
             continue;
@@ -398,6 +431,9 @@ pub fn from_text(txt: &str) -> Pal {
                 pal.c[i] = c;
                 have_b |= i == k::OSC_B;
                 have_c |= i == k::OSC_C;
+                if i >= k::KEY_WHITE {
+                    have_keys[i - k::KEY_WHITE] = true;
+                }
             }
         } else if let Some(pi) = key.strip_prefix("pic_").and_then(|pk| PICS.iter().position(|(k, _)| *k == pk)) {
             if let Ok(v) = val.parse::<f32>() {
@@ -415,6 +451,7 @@ pub fn from_text(txt: &str) -> Pal {
                 "bg_darken" => Some(&mut pal.dim),
                 "bg_soft" => Some(&mut pal.soft),
                 "module_img" => Some(&mut pal.mod_img),
+                "scale_marks" => Some(&mut pal.scale_hl),
                 _ => None,
             },
             val.parse::<f32>(),
@@ -429,6 +466,7 @@ pub fn from_text(txt: &str) -> Pal {
     if !have_c {
         pal.c[k::OSC_C] = pal.c[k::OSC];
     }
+    key_defaults(&mut pal.c, have_keys);
     pal
 }
 
@@ -501,6 +539,13 @@ pub const TOP_MODS: [&str; 5] = ["SUB / NOISE", "OSC A", "OSC B", "OSC C", "FILT
 pub const BOT_MODS: [&str; 3] = ["ENVELOPES", "LFOS", "VOICING"];
 pub const TOP_W: [f32; 5] = [128.0, 307.0, 307.0, 307.0, 357.0];
 pub const BOT_W: [f32; 3] = [398.0, 650.0, 202.0];
+/// Heights of the fixed 1460x900 design: the sound sources on top get the most room, then the
+/// modulators, then the bar with the keyboard.
+pub const TOP_H: f32 = 424.0;
+pub const LOW_Y: f32 = 56.0 + TOP_H + 6.0;
+pub const BAR_H: f32 = 92.0;
+pub const BAR_Y: f32 = 894.0 - BAR_H;
+pub const LOW_H: f32 = BAR_Y - 6.0 - LOW_Y;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct UiCfg {

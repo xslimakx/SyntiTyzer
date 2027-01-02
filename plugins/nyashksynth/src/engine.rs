@@ -223,8 +223,8 @@ pub struct Patch {
     pub macros: [f32; NMAC],
     pub vmode: VoiceMode,
     pub poly_legato: bool,
-    /// (low key, high key, low velocity, high velocity, fold) per MAP row
-    pub map: [(u8, u8, u8, u8, bool); 6],
+    /// (low key, high key, low velocity, high velocity, fold, warp) per MAP row
+    pub map: [(u8, u8, u8, u8, bool, bool); 6],
     pub bend_down: f32,
     pub porta_always: bool,
     pub porta_scaled: bool,
@@ -301,13 +301,18 @@ fn osc_read(o: &OscParams, tbl: Arc<Table>, sample: Option<Arc<NSample>>, multi:
     }
 }
 
-fn env_read(e: &EnvParams, fs: f32) -> EnvP {
+fn env_read(e: &EnvParams, fs: f32, bpm: Option<f32>) -> EnvP {
+    // in BPM mode every time is the nearest note length at the song tempo
+    let time = |p: &nih_plug::prelude::FloatParam| -> f32 { match bpm.filter(|_| e.sync.value()) {
+        Some(bpm) => crate::params::env_snap(p.value(), bpm).0,
+        None => p.value(),
+    } };
     let ms = |v: f32| if v <= 0.6 { 0.0 } else { v * 0.001 * fs };
-    let a = (e.attack.value() * 0.001 * fs).max(0.0015 * fs); // >= 1.5 ms: no click on note start
-    let d = (e.decay.value() * 0.001 / 4.6 * fs).max(1.0);
-    let r = (e.release.value() * 0.001 / 4.6 * fs).max(0.006 / 4.6 * fs); // >= 6 ms: no click on note end
+    let a = (time(&e.attack) * 0.001 * fs).max(0.0015 * fs); // >= 1.5 ms: no click on note start
+    let d = (time(&e.decay) * 0.001 / 4.6 * fs).max(1.0);
+    let r = (time(&e.release) * 0.001 / 4.6 * fs).max(0.006 / 4.6 * fs); // >= 6 ms: no click on note end
     let k = |c: f32| 2f32.powf(c * 2.0);
-    EnvP { delay_n: ms(e.delay.value()), a_inc: 1.0 / a, hold_n: ms(e.hold.value()), d_coef: (-1.0 / d).exp(), s: e.sustain.value(), r_coef: (-1.0 / r).exp(), ka: k(e.atk_curve.value()), kd: k(e.dec_curve.value()), kr: k(e.rel_curve.value()), relegato: e.relegato.value() }
+    EnvP { delay_n: ms(time(&e.delay)), a_inc: 1.0 / a, hold_n: ms(time(&e.hold)), d_coef: (-1.0 / d).exp(), s: e.sustain.value(), r_coef: (-1.0 / r).exp(), ka: k(e.atk_curve.value()), kd: k(e.dec_curve.value()), kr: k(e.rel_curve.value()), relegato: e.relegato.value() }
 }
 
 fn lfo_read(l: &LfoParams) -> LfoP {
@@ -316,6 +321,15 @@ fn lfo_read(l: &LfoParams) -> LfoP {
 }
 
 impl Patch {
+    /// Re-read the envelopes that follow the tempo (BPM mode).
+    pub fn sync_envs(&mut self, p: &SynthParams, fs: f32, bpm: f32) {
+        for (i, e) in [&p.e1, &p.e2, &p.e3, &p.e4].into_iter().enumerate() {
+            if e.sync.value() {
+                self.env[i] = env_read(e, fs, Some(bpm));
+            }
+        }
+    }
+
     /// Snapshot using only the built-in wavetables (tests / offline tools).
     pub fn read(p: &SynthParams, fs: f32) -> Patch {
         Self::read_with(p, fs, None, None)
@@ -382,7 +396,7 @@ impl Patch {
             sample,
             fl: [FilP::read(&p.f1), FilP::read(&p.f2)],
             fl_serial: p.fl_serial.value(),
-            env: [env_read(&p.e1, fs), env_read(&p.e2, fs), env_read(&p.e3, fs), env_read(&p.e4, fs)],
+            env: [env_read(&p.e1, fs, None), env_read(&p.e2, fs, None), env_read(&p.e3, fs, None), env_read(&p.e4, fs, None)],
             lfo: std::array::from_fn(|i| lfo_read(&p.lfo[i])),
             lfo_curve,
             slots: std::array::from_fn(|i| SlotP { src: p.slot[i].src.value(), dst: p.slot[i].dst.value(), amount: p.slot[i].amount.value(), aux: p.slot[i].aux.value(), curve: p.slot[i].curve.value(), uni: p.slot[i].uni.value() }.into_enabled(p.slot[i].on.value())),
@@ -414,7 +428,7 @@ impl Patch {
             macros: p.macros().map(|m| m.value()),
             vmode: p.vmode.value(),
             poly_legato: p.poly_legato.value(),
-            map: std::array::from_fn(|i| { let m = &p.map[i]; (m.lo.value() as u8, m.hi.value() as u8, m.vlo.value() as u8, m.vhi.value() as u8, m.fold.value()) }),
+            map: std::array::from_fn(|i| { let m = &p.map[i]; (m.lo.value() as u8, m.hi.value() as u8, m.vlo.value() as u8, m.vhi.value() as u8, m.fold.value(), m.warp.value()) }),
             bend_down: if p.bend_link.value() { p.bend.value() } else { p.bend_dn.value() } as f32,
             porta_always: p.porta_always.value(),
             porta_scaled: p.porta_scaled.value(),
@@ -1009,6 +1023,8 @@ struct Voice {
     tfreq: f32,
     /// OSC MAPPING: sources silenced for this note (bit = MAP row) and their octave folding in semitones
     muted: u8,
+    /// muted sources that still run as FM / AM / RM modulators (WARP), same bits
+    modonly: u8,
     fold: [f32; 5],
     /// portamento: time factor (SCALED) and the curved glide's start, target and progress
     gscale: f32,
@@ -1073,6 +1089,7 @@ impl Voice {
             vel: 0.0,
             order: 0,
             muted: 0,
+            modonly: 0,
             fold: [0.0; 5],
             gscale: 1.0,
             gfrom: 0.0,
@@ -1615,8 +1632,8 @@ fn hermite_read(d: &[f32], pos: f64) -> f32 {
 }
 
 /// Is a note inside a MAP row, and by how many semitones it is folded into it.
-fn map_note(m: (u8, u8, u8, u8, bool), note: u8, vel: f32) -> (bool, f32) {
-    let (lo, hi, vlo, vhi, fold) = m;
+fn map_note(m: (u8, u8, u8, u8, bool, bool), note: u8, vel: f32) -> (bool, f32) {
+    let (lo, hi, vlo, vhi, fold, _) = m;
     let v = (vel * 127.0).round() as u8;
     if v < vlo || v > vhi {
         return (false, 0.0);
@@ -1651,10 +1668,14 @@ pub fn shape_unit(x: f32, curve: f32) -> f32 {
 
 fn apply_map(p: &Patch, v: &mut Voice) {
     v.muted = 0;
+    v.modonly = 0;
     for row in 0..5 {
         let (on, fold) = map_note(p.map[row], v.note, v.vel);
         if !on {
             v.muted |= 1 << row;
+            if p.map[row].5 {
+                v.modonly |= 1 << row;
+            }
         }
         v.fold[row] = fold;
     }
@@ -1824,7 +1845,7 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
     let mut run = [OscRun::off(), OscRun::off(), OscRun::off()];
     for o in 0..3 {
         let op = &p.osc[o];
-        if !op.on || v.muted & (2 << o) != 0 {
+        if !op.on || v.muted & !v.modonly & (2 << o) != 0 {
             continue;
         }
         let (pos_i, lvl_i, pit_i, wrp_i, pan_i, bl_i) = [(1, 3, 5, 7, 17, 19), (2, 4, 6, 8, 18, 20), (37, 38, 39, 40, 41, 42)][o];
@@ -2092,8 +2113,10 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
             }
         }
     }
-    let need_sub_fm = (0..3).any(|o| is_wt[o] && fm_sel[o].contains(&FmSel::Sub) && p.sub_on);
-    let need_nz_fm = (0..3).any(|o| is_wt[o] && fm_sel[o].contains(&FmSel::Noise));
+    // a source muted by OSC MAPPING modulates only when WARP is set for it
+    let gone = v.muted & !v.modonly;
+    let need_sub_fm = (0..3).any(|o| is_wt[o] && fm_sel[o].contains(&FmSel::Sub) && p.sub_on && gone & 1 == 0);
+    let need_nz_fm = (0..3).any(|o| is_wt[o] && fm_sel[o].contains(&FmSel::Noise) && gone & 16 == 0);
     let inc_k = 1.0 / kos as f32;
     let taps: &[f32] = if kos > 1 { dec_taps(kos) } else { &[] };
     let cubic = p.quality != Oq::X1;
@@ -2318,6 +2341,12 @@ fn render_voice(p: &Patch, v: &mut Voice, c: &Ctx, out_l: &mut [f32], out_r: &mu
                 }
             }
         }
+        // WARP: heard by the oscillators it modulates, not by the listener
+        for o in 0..3 {
+            if v.muted & (2 << o) != 0 {
+                sig[o] = [0.0; 2];
+            }
+        }
         v.prev = [(sig[0][0] + sig[0][1]) * 0.5, (sig[1][0] + sig[1][1]) * 0.5, (sig[2][0] + sig[2][1]) * 0.5];
 
         // sub + noise
@@ -2497,6 +2526,8 @@ pub struct Engine {
     sustain: bool,
     sustained: Vec<u8>,
     /// keys that are physically held right now (independent of voice mode / arp)
+    /// the key the arpeggiator got for each pressed key (differs with FOLD)
+    arp_as: [u8; 128],
     down: [bool; 128],
     stack: Vec<u8>,
     last_freq: f32,
@@ -2545,6 +2576,7 @@ impl Engine {
             aftertouch: 0.0,
             sustain: false,
             sustained: Vec::with_capacity(256),
+            arp_as: std::array::from_fn(|i| i as u8),
             down: [false; 128],
             stack: Vec::with_capacity(256),
             last_freq: 0.0,
@@ -2870,7 +2902,10 @@ impl Engine {
             }
         } else if self.patch.arp.on && map_note(self.patch.map[5], note, vel).0 {
             let hold = self.patch.arp.hold;
-            self.arp.press(note, vel, hold);
+            // FOLD: the arpeggiator gets the note moved into its key range
+            let folded = (note as i32 + map_note(self.patch.map[5], note, vel).1 as i32).clamp(0, 127) as u8;
+            self.arp_as[note as usize & 127] = folded;
+            self.arp.press(folded, vel, hold);
         } else {
             self.voice_note_on(note, vel);
         }
@@ -2899,7 +2934,7 @@ impl Engine {
         }
         if self.patch.arp.on {
             let hold = self.patch.arp.hold;
-            self.arp.release(note, hold);
+            self.arp.release(self.arp_as[note as usize & 127], hold);
             if !self.arp.playing.contains(&note) {
                 self.voice_note_off(note);
             }

@@ -1429,3 +1429,45 @@ fn a_bus_send_gets_the_source_and_noise_can_be_switched_off() {
     let patch = Patch::read(&p, 48000.0);
     assert!(patch.bal.iter().all(|b| *b == 0.5) && patch.send.iter().all(|s| *s == [0.0, 0.0]));
 }
+
+#[test]
+fn warp_keeps_a_muted_oscillator_as_a_modulator() {
+    // OSC A frequency-modulated by OSC B; B's key range excludes the note
+    let mut patch = engine().patch.clone();
+    patch.sub_on = false;
+    patch.osc[1].on = true;
+    patch.osc[0].wmode = WarpMode::Fm;
+    patch.osc[0].warp = 0.6;
+    patch.map[2].0 = 100;
+    let run = |patch: &Patch| {
+        let mut e = engine();
+        e.patch = patch.clone();
+        e.note_on(48, 1.0);
+        let mut l = vec![0.0f32; 4096];
+        let mut r = vec![0.0f32; 4096];
+        e.process(&mut l, &mut r);
+        l
+    };
+    let off = run(&patch);
+    patch.map[2].5 = true;
+    let warp = run(&patch);
+    let diff: f32 = off.iter().zip(&warp).map(|(a, b)| (a - b).abs()).sum();
+    assert!(diff > 1.0, "with WARP the silent oscillator still bends OSC A");
+    // and it is not heard itself: without the FM both settings sound the same
+    patch.osc[0].wmode = WarpMode::Off;
+    let a = run(&patch);
+    patch.map[2].5 = false;
+    let b = run(&patch);
+    assert!(a.iter().zip(&b).all(|(x, y)| (x - y).abs() < 1e-6));
+}
+
+#[test]
+fn envelope_times_snap_to_note_lengths() {
+    use nyashksynth::params::env_snap;
+    // 120 BPM: a quarter is 500 ms
+    assert_eq!(env_snap(480.0, 120.0), (500.0, Some("1/4")));
+    assert_eq!(env_snap(260.0, 120.0), (250.0, Some("1/8")));
+    assert_eq!(env_snap(2100.0, 120.0), (2000.0, Some("1 BAR")));
+    // a delay of practically nothing stays nothing
+    assert_eq!(env_snap(0.5, 120.0), (0.5, None));
+}

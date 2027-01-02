@@ -1,6 +1,6 @@
 # SyntiTyzer manual
 
-A visual guide to SyntiTyzer 1.3. SyntiTyzer was called NyashkSynth before. Red numbers in a picture are explained under it. Hover any control in the plugin to see what it does.
+A visual guide to SyntiTyzer 1.0. SyntiTyzer was called NyashkSynth before. Red numbers in a picture are explained under it. Hover any control in the plugin to see what it does.
 
 **Contents:** [Window](#1-the-window) · [Oscillators](#2-oscillators) · [Sample and granular](#3-sample-granular-multisample-spectral) · [Filters](#4-filters) · [Envelopes, LFOs, voicing](#5-envelopes-lfos-and-voicing) · [Keyboard bar](#6-the-keyboard-bar) · [Mix](#7-mix-page) · [Effects](#8-effects) · [Matrix](#9-modulation-matrix) · [Arp and clips](#10-arpeggiator-and-clips) · [Global](#11-global-page-and-themes) · [Presets](#12-main-menu-and-presets) · [MIDI](#13-midi)
 
@@ -9,7 +9,7 @@ A visual guide to SyntiTyzer 1.3. SyntiTyzer was called NyashkSynth before. Red 
 ![Overview](img/manual_overview.png)
 
 1. **Pages**: OSC, MIX, FX, MATRIX, GLOBAL.
-2. **Main menu** (☰), previous / next preset, preset name (opens the browser) and save.
+2. **FILES** (your sounds), **main menu** (☰), previous / next preset, preset name (opens the browser) and save.
 3. **Oscillators** A, B, C, with SUB and NOISE on the left.
 4. **F / M**: where this source goes (filters or main, and FX busses).
 5. **Filters** 1 and 2.
@@ -37,7 +37,9 @@ Each oscillator has **OCT, SEM, FIN** and a tuning **MODE**, a wavetable view, t
 
 ![Wavetable menu](img/manual_tables.png)
 
-Click the table name. Over a hundred tables are grouped in categories (Analog, PWM, Sync, FM, PD, Digital, Harmonic, Spectral, Vocal, Metallic, Organ). Point at a name to see the wave before you choose it. **Browse all...** opens the full browser with your own tables; `<` and `>` step through them.
+Click the table name. Over a hundred tables are grouped in categories (Analog, PWM, Sync, FM, PD, Digital, Harmonic, Spectral, Vocal, Metallic, Organ). Point at a name to see the wave before you choose it. **Browse all...** opens every table as a card with a picture of its wave, your own tables included; `<` and `>` step through them.
+
+![Browse all](img/manual_browse.png)
 
 ### Warp
 
@@ -109,6 +111,18 @@ Choose the mode in the box at the top of an oscillator.
 * **Multisample**: LOAD SFZ picks an `.sfz` file. Key ranges and velocity layers are supported, up to 48 regions. Click a bar in the display to edit a region.
 * **Spectral**: 64 additive partials per frame. **POS, TILT, SHIFT, EVEN/ODD**. Unison is off in this mode.
 
+## Files and sounds
+
+![Files panel](img/manual_files.png)
+
+Press **FILES** in the header. The panel shows your folders and sounds beside the oscillators.
+
+* Click a sound to hear it (**AUTO-PLAY**), **STOP** ends the preview.
+* **Drag** it onto an oscillator: the top third makes a wavetable, the middle a sample, the bottom a granular source. The noise module takes it as a noise sample.
+* **Double-click** loads it into the oscillator chosen under **load into**.
+* **HOME, SOUNDS, TABLES, DRIVES** jump to common places; **PIN** keeps the current folder as a button.
+* **PASTE** loads the file whose path you copied in your file manager.
+
 ## 4. Filters
 
 Two filters (tabs **1** and **2**), in series or parallel (**SER**). **ROUTE** picks which sources feed the selected filter.
@@ -119,7 +133,7 @@ The **Points** type is an EQ-style filter you draw: click to add a point (up to 
 
 ## 5. Envelopes, LFOs and voicing
 
-**Envelopes:** ENV 1 is the volume of every note. Drag the dots to bend the slopes. **INV.LEGATO** restarts that envelope on every note even in Legato.
+**Envelopes:** ENV 1 is the volume of every note. Drag the dots to bend the slopes. **MS / BPM**: in BPM mode every time locks to a note length at the song tempo. **INV.LEGATO** restarts that envelope on every note even in Legato.
 
 **LFOs:**
 
@@ -142,14 +156,14 @@ The **Points** type is an EQ-style filter you draw: click to add a point (up to 
 
 * **Wheels** with separate **bend up** and **bend down** ranges (double-click "down" = same as up).
 * **CLIP / ARP**: the power button switches it on, the name opens its editor, each of the 12 keys below is one pattern.
-* **TRANSPOSE** and **OCT** shift MIDI input and the on-screen keys. **KEY / SCALE** snap notes to a scale. **SWING** applies to arp and clip.
+* **TRANSPOSE** and **OCT** shift MIDI input and the on-screen keys. **KEY / SCALE** snap notes to a scale and light up its notes on the keyboard (colours and **SCALE HIGHLIGHT** are in THEME & LAYOUT). **SWING** applies to arp and clip.
 * **PORTA**: glide time. **ALWAYS** = glide on every note (off = only on overlapping notes). **SCALED** = time per octave. **CURVE** = glide shape.
 
 ### OSC MAPPING
 
 ![OSC mapping](img/manual_mapping.png)
 
-Choose which keys (**KEY**) and velocities (**VEL**) play SUB, OSC A-C, NOISE and ARP. Drag an end of a bar to resize it, the middle to move it, double-click for the full range. **FOLD** moves notes from outside the key range into it by octaves instead of muting them.
+Choose which keys (**KEY**) and velocities (**VEL**) play SUB, OSC A-C, NOISE and ARP. Drag an end of a bar to resize it, the middle to move it, double-click for the full range. **FOLD** moves notes from outside the key range into it by octaves instead of muting them. **WARP** keeps an oscillator that is outside its range running silently, so it still modulates the others (FM, AM, RM).
 
 ## 7. Mix page
 
@@ -250,7 +264,7 @@ Switch it on and hold a key: the clip loops, transposed from that key. CLIP repl
 
 The folders are in `~/.config/SyntiTyzer` (Linux), `%APPDATA%\SyntiTyzer` (Windows) or `~/Library/Application Support/SyntiTyzer` (macOS).
 
-**Drag and drop:** an audio file onto an oscillator or SUB / NOISE, a `.nyp` preset or a `.theme` file anywhere, a PNG / JPG onto a module as its picture. It works when the host passes file drops to the plugin.
+**Drag and drop:** an audio file onto an oscillator or SUB / NOISE, a `.nyp` preset or a `.theme` file anywhere, a PNG / JPG onto a module as its picture. From another window it works when the host passes file drops to the plugin; the **FILES** panel works everywhere.
 
 ## 13. MIDI
 

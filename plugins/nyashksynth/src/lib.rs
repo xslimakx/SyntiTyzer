@@ -16,6 +16,7 @@ pub mod spectrum;
 pub mod engine;
 mod editor;
 mod browse;
+mod filebrowser;
 mod fxui;
 mod menus;
 mod wavedit;
@@ -55,6 +56,8 @@ pub struct Meters {
     /// full-rate mono copy of the last output samples for the spectrum analyser
     pub spec: Vec<AtomicU32>,
     pub spec_w: AtomicU32,
+    /// song tempo (f32 bits), for the note names of BPM envelopes
+    pub bpm: AtomicU32,
     pub fs: AtomicU32,
     /// keys pressed with the mouse on the on-screen keyboard
     pub gui_keys: Vec<std::sync::atomic::AtomicBool>,
@@ -103,6 +106,7 @@ impl Meters {
             scope_w: AtomicU32::new(0),
             spec: (0..spectrum::SPEC_N).map(|_| AtomicU32::new(0)).collect(),
             spec_w: AtomicU32::new(0),
+            bpm: AtomicU32::new(120f32.to_bits()),
             fs: AtomicU32::new(48000),
             gui_keys: (0..128).map(|_| std::sync::atomic::AtomicBool::new(false)).collect(),
             gui_beat: AtomicU32::new(0),
@@ -198,6 +202,9 @@ pub struct NyashkSynth {
     dec_acc: f32,
     spec_pos: usize,
     cur_ir: Option<Arc<convolve::ConvIr>>,
+    /// file panel preview being played, and the read position in it
+    pv: Option<Arc<Vec<f32>>>,
+    pv_pos: f64,
     beat_clock: f64,
     /// bass mono: two one-pole low-passes on the side signal
     bm: [f32; 2],
@@ -207,7 +214,7 @@ impl Default for NyashkSynth {
     fn default() -> Self {
         let params = Arc::new(SynthParams::default());
         let patch = Patch::read(&params, 44100.0);
-        Self { engine: Engine::new(44100.0, patch), fx: FxRack::new(44100.0), params, meters: Arc::new(Meters::new()), shared: Arc::new(shared::Shared::new()), fs: 44100.0, peak_hold: 0.0, fx_mod_s: [0.0; 12], fx_mod_s2: [0.0; 12], gui_prev: [false; 128], tmap: std::array::from_fn(|i| i as u8), gmap: std::array::from_fn(|i| i as u8), mheld: [false; 128], nref: [0; 128], cc_count: 1, gui_bend_prev: f32::NAN.to_bits(), gui_mod_prev: f32::NAN.to_bits(), beat_last: 0, beat_age: 0, dec_n: 0, dec_acc: 0.0, spec_pos: 0, cur_ir: None, beat_clock: 0.0, bm: [0.0; 2], fxp: [ChainPatch::empty(), ChainPatch::empty(), ChainPatch::empty()], fxc: [ChainPatch::empty(), ChainPatch::empty()], master_s: 1.0, master_k: 0.004, limiter: limiter::Limiter::new(48000.0), out_hold: [0.0; 2], gr_hold: 0.0 }
+        Self { engine: Engine::new(44100.0, patch), fx: FxRack::new(44100.0), params, meters: Arc::new(Meters::new()), shared: Arc::new(shared::Shared::new()), fs: 44100.0, peak_hold: 0.0, fx_mod_s: [0.0; 12], fx_mod_s2: [0.0; 12], gui_prev: [false; 128], tmap: std::array::from_fn(|i| i as u8), gmap: std::array::from_fn(|i| i as u8), mheld: [false; 128], nref: [0; 128], cc_count: 1, gui_bend_prev: f32::NAN.to_bits(), gui_mod_prev: f32::NAN.to_bits(), beat_last: 0, beat_age: 0, dec_n: 0, dec_acc: 0.0, spec_pos: 0, cur_ir: None, beat_clock: 0.0, bm: [0.0; 2], fxp: [ChainPatch::empty(), ChainPatch::empty(), ChainPatch::empty()], fxc: [ChainPatch::empty(), ChainPatch::empty()], master_s: 1.0, master_k: 0.004, limiter: limiter::Limiter::new(48000.0), out_hold: [0.0; 2], gr_hold: 0.0, pv: None, pv_pos: 0.0 }
     }
 }
 
@@ -479,7 +486,9 @@ impl Plugin for NyashkSynth {
     fn process(&mut self, buffer: &mut Buffer, _aux: &mut AuxiliaryBuffers, ctx: &mut impl ProcessContext<Self>) -> ProcessStatus {
         let bpm = ctx.transport().tempo.map(|t| t as f32).unwrap_or(120.0);
         self.engine.bpm = bpm;
-        let np = Patch::read_with(&self.params, self.fs, Some(&self.shared), Some(&self.engine.patch));
+        self.meters.bpm.store(bpm.to_bits(), Ordering::Relaxed);
+        let mut np = Patch::read_with(&self.params, self.fs, Some(&self.shared), Some(&self.engine.patch));
+        np.sync_envs(&self.params, self.fs, bpm);
         let old = std::mem::replace(&mut self.engine.patch, np);
         if old.holds_last_refs() {
             self.shared.retire_patch(old);
@@ -714,6 +723,16 @@ impl Plugin for NyashkSynth {
             self.bm = [0.0; 2];
         }
 
+        // preview of a file from the file panel: on top of the synth, past its effects
+        if let Ok(mut g) = self.shared.preview.try_lock() {
+            if let Some(x) = g.take() {
+                // the editor keeps its own handle, so nothing is freed on this thread
+                self.pv = Some(x);
+                self.pv_pos = 0.0;
+            }
+        }
+        let pv_step = sample::SAMPLE_RATE as f64 / self.fs as f64;
+
         let mut pk = 0.0f32;
         let (mut pl, mut pr, mut gmin) = (0.0f32, 0.0f32, 1.0f32);
         let lim_on = self.params.limit.value();
@@ -734,6 +753,15 @@ impl Plugin for NyashkSynth {
             if !lim_on {
                 l = safety(l);
                 r = safety(r);
+            }
+            if let Some(x) = &self.pv {
+                let k = self.pv_pos as usize;
+                if k + 1 < x.len() {
+                    let v = (x[k] + (x[k + 1] - x[k]) * self.pv_pos.fract() as f32) * 0.5;
+                    l += v;
+                    r += v;
+                    self.pv_pos += pv_step;
+                }
             }
             let (lo, ro, g) = self.limiter.tick(l, r, lim_on);
             let (l, r) = (lo, ro);

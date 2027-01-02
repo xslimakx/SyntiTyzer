@@ -94,6 +94,11 @@ pub struct Gui {
     views: [crate::engine::OscView; 3],
     /// last time the drop zones were on screen (a file dragged over the window)
     zones_seen: f64,
+    /// files handed to the drop handler by the editor itself
+    pending_files: Vec<PathBuf>,
+    /// the file panel and the previews it has sent to the audio thread (kept so they are freed here)
+    fb: crate::filebrowser::Fb,
+    pv_keep: Vec<Arc<Vec<f32>>>,
     osc_clip: Option<(Vec<f32>, String, String)>,
     lfo_grid: [u8; 8],
     lfo_pre: [u8; 8],
@@ -381,6 +386,9 @@ impl Gui {
             ms_dirty: None,
             views: Default::default(),
             zones_seen: -10.0,
+            fb: Default::default(),
+            pending_files: Vec::new(),
+            pv_keep: Vec::new(),
             osc_clip: None,
             lfo_grid: [0; 8],
             lfo_pre: [0; 8],
@@ -658,11 +666,11 @@ pub fn create(params: Arc<SynthParams>, meters: Arc<Meters>, shared: Arc<Shared>
                                     {
                                         let _c = CatGuard::new(K::SUB);
                                         let _p = PicGuard::new(PIC::SUB);
-                                        sub_panel(ui, setter, p, st, Rect::from_min_size(r.min, Vec2::new(r.width(), 176.0)));
+                                        sub_panel(ui, setter, p, st, Rect::from_min_size(r.min, Vec2::new(r.width(), 206.0)));
                                     }
                                     let _c = CatGuard::new(K::NOISE);
                                     let _p = PicGuard::new(PIC::NOISE);
-                                    noise_panel(ui, setter, p, st, Rect::from_min_size(r.min + Vec2::new(0.0, 182.0), Vec2::new(r.width(), 154.0)));
+                                    noise_panel(ui, setter, p, st, Rect::from_min_size(r.min + Vec2::new(0.0, 212.0), Vec2::new(r.width(), r.height() - 212.0)));
                                 }
                                 1..=3 => {
                                     let _c = CatGuard::new([K::OSC, K::OSC_B, K::OSC_C][m - 1]);
@@ -684,7 +692,7 @@ pub fn create(params: Arc<SynthParams>, meters: Arc<Meters>, shared: Arc<Shared>
                     6 => {
                         let _c = CatGuard::new(K::VOICE);
                         let _p = PicGuard::new(PIC::MIX);
-                        let c = page_panel(ui, "MIX", rect(14.0, 56.0, 1430.0, 336.0));
+                        let c = page_panel(ui, "MIX", rect(14.0, 56.0, 1430.0, theme::TOP_H));
                         mix_page(ui, setter, p, st, c);
                     }
                     1 => {
@@ -698,13 +706,13 @@ pub fn create(params: Arc<SynthParams>, meters: Arc<Meters>, shared: Arc<Shared>
                     2 => {
                         let _c = CatGuard::new(K::MATRIX);
                         let _p = PicGuard::new(PIC::MATRIX);
-                        let c = page_panel(ui, "MODULATION MATRIX  (all routes. Add one here, or drag a chip from the MACROS column onto any knob)", rect(14.0, 56.0, 1430.0, 336.0));
+                        let c = page_panel(ui, "MODULATION MATRIX  (all routes. Add one here, or drag a chip from the MACROS column onto any knob)", rect(14.0, 56.0, 1430.0, theme::TOP_H));
                         matrix_tab(ui, setter, p, &meters, st, c);
                     }
                     3 => {
                         let _c = CatGuard::new(K::FX);
                         let _p = PicGuard::new(PIC::FX);
-                        let c = page_panel(ui, "EFFECTS", rect(14.0, 56.0, 1430.0, 336.0));
+                        let c = page_panel(ui, "EFFECTS", rect(14.0, 56.0, 1430.0, theme::TOP_H));
                         fxui::fx_tab(ui, setter, p, st, c);
                     }
                     4 => {
@@ -718,7 +726,7 @@ pub fn create(params: Arc<SynthParams>, meters: Arc<Meters>, shared: Arc<Shared>
                     _ => {
                         let _c = CatGuard::new(K::VOICE);
                         let _p = PicGuard::new(PIC::GLOBAL);
-                        let c = page_panel(ui, if st.set_page == 1 { "THEME & LAYOUT" } else { "SETTINGS" }, rect(14.0, 56.0, 1430.0, 714.0));
+                        let c = page_panel(ui, if st.set_page == 1 { "THEME & LAYOUT" } else { "SETTINGS" }, rect(14.0, 56.0, 1430.0, theme::BAR_Y - 62.0));
                         // sub-pages: general settings | theme & layout
                         for (k, (n, tip)) in [("GENERAL", "Tuning, MIDI, sound quality, MIDI bindings"), ("THEME & LAYOUT", "Colours, pictures, roundness, module order: make your own look, save it as a theme and share the file")].iter().enumerate() {
                             if pill_tip(ui, Rect::from_min_size(Pos2::new(c.right() - 290.0 + 150.0 * k as f32 - if k == 0 { 30.0 } else { 0.0 }, c.top() - 34.0), Vec2::new(if k == 0 { 110.0 } else { 140.0 }, 22.0)), n, st.set_page == k, tip) {
@@ -747,7 +755,7 @@ pub fn create(params: Arc<SynthParams>, meters: Arc<Meters>, shared: Arc<Shared>
                     let _p = PicGuard::new(PIC::MACROS);
                     lower::bottom_bar(ui, setter, p, &meters, st, o);
                 }
-                lower::map_window(ui, setter, p, st, o);
+                lower::map_window(ui, setter, p, &meters, st, o);
 
                 // ================================================= overlays
                 learn_end(p, st, &meters, now);
@@ -760,6 +768,11 @@ pub fn create(params: Arc<SynthParams>, meters: Arc<Meters>, shared: Arc<Shared>
                     undo_redo(setter, st, true);
                 } else if ky || (kz && shift) {
                     undo_redo(setter, st, false);
+                }
+                if st.fb.open && st.overlay == Overlay::None {
+                    file_panel(ui, setter, p, &shared, st, o, now);
+                } else {
+                    st.fb.drag = None;
                 }
                 main_menu(ui, setter, p, &shared, st, o_real, now);
                 overlays(ui, setter, p, &shared, st, o, now);
@@ -816,14 +829,14 @@ fn mod_row(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, 
     {
         let _c = CatGuard::new(K::MACRO);
         let _p = PicGuard::new(PIC::MACROS);
-        lower::macros(ui, setter, p, st, Rect::from_min_size(o + Vec2::new(14.0, 398.0), Vec2::new(162.0, 372.0)), now);
+        lower::macros(ui, setter, p, st, Rect::from_min_size(o + Vec2::new(14.0, theme::LOW_Y), Vec2::new(162.0, theme::LOW_H)), now);
     }
     for (m, r) in bot_r.iter().enumerate() {
         match m {
             0 => {
                 let _c = CatGuard::new(K::ENV);
                 let _p = PicGuard::new(PIC::ENV);
-                lower::env_module(ui, setter, p, st, *r);
+                lower::env_module(ui, setter, p, meters, st, *r);
             }
             1 => {
                 let _c = CatGuard::new(K::LFO);
@@ -904,6 +917,12 @@ fn header(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, s
     painter.text(Pos2::new(bx + 30.0 + w1, by), Align2::LEFT_CENTER, "Tyzer", egui::FontId::proportional(20.0), ACCENT());
     let _ = time;
     painter.hline(o.x + 14.0..=o.x + BASE_W - 14.0, o.y + 49.0, Stroke::new(1.0_f32, LINE()));
+    if pill_tip(ui, Rect::from_min_size(Pos2::new(o.x + 450.0, o.y + 15.0), Vec2::new(48.0, 24.0)), "FILES", st.fb.open, "Your sounds: listen and drag them onto an oscillator") {
+        st.fb.toggle();
+        if st.fb.open {
+            st.tab = 0;
+        }
+    }
     // ---- view tabs (Serum-style): OSC, MIX, FX, MATRIX, GLOBAL
     let views: [(&str, usize, &str); 5] = [("OSC", 0, "Oscillators, filters, envelopes, LFOs"), ("MIX", 6, "Mixer: levels, panning and routing of every source"), ("FX", 3, "Effect rack: two buses, any order"), ("MATRIX", 2, "Modulation matrix: every route"), ("GLOBAL", 5, "Tuning, MIDI, bindings, all LFOs, theme")];
     for (k, (n, t, tip)) in views.iter().enumerate() {
@@ -1181,15 +1200,76 @@ fn master_section(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, meters: &M
 
 // ===================================================================== overlays
 
+/// The file panel covers the filter column, so the oscillators stay free as drop targets.
+fn file_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, st: &mut Gui, o: Pos2, now: f64) {
+    use crate::filebrowser::FbAct;
+    let (top_r, _) = osc_page_rects(&st.ucfg, o);
+    let filter = top_r[4];
+    // beside the oscillators, on whichever side the user keeps the filter
+    let w = filter.width().max(340.0);
+    let left = if filter.center().x > o.x + 730.0 { o.x + 1444.0 - w } else { o.x + 14.0 };
+    let rect = Rect::from_min_max(Pos2::new(left, o.y + 56.0), Pos2::new(left + w, o.y + theme::BAR_Y - 6.0));
+    let mut act = st.fb.show(ui, rect);
+    if matches!(act, FbAct::Paste) {
+        act = match crate::filebrowser::clipboard_path() {
+            Some(path) => FbAct::Load(path),
+            None => {
+                st.say(now, "the clipboard has no file path (copy the file's path first)".to_string());
+                FbAct::None
+            }
+        };
+    }
+    match act {
+        FbAct::Preview(path) => match NSample::from_file_max(&path, 12) {
+            Ok(s) => send_preview(shared, st, s.data),
+            Err(e) => st.say(now, format!("can not play: {e}")),
+        },
+        FbAct::StopPreview => send_preview(shared, st, Vec::new()),
+        FbAct::Load(path) => {
+            let i = st.fb.target;
+            let ext = path.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
+            if crate::audio::is_audio(&path) {
+                let mode = osc(p, i).mode.value();
+                let res = if matches!(mode, OscMode::Sample | OscMode::Granular) {
+                    load_osc_sample(setter, p, shared, i, &path)
+                } else {
+                    load_table(setter, p, shared, i, &TblSrc::File(path.clone()), st.frame_size)
+                };
+                match res {
+                    Ok(n) => {
+                        set_b(setter, &osc(p, i).on, true);
+                        st.say(now, format!("{n} loaded into OSC {}", OSC_NAMES[i]));
+                    }
+                    Err(e) => st.say(now, format!("could not load: {e}")),
+                }
+            } else if matches!(ext.as_str(), "nyp" | "sfz" | "theme") {
+                st.pending_files.push(path);
+            }
+        }
+        FbAct::None | FbAct::Paste => {}
+    }
+}
+
+fn send_preview(shared: &Shared, st: &mut Gui, data: Vec<f32>) {
+    let x = Arc::new(data);
+    if let Ok(mut g) = shared.preview.lock() {
+        *g = Some(x.clone());
+    }
+    st.pv_keep.push(x);
+    if st.pv_keep.len() > 3 {
+        st.pv_keep.remove(0);
+    }
+}
+
 /// Drag and drop from a file manager: audio -> wavetable / sample / granular (or noise over the SUB/NOISE panel), .nyp -> preset.
 fn drop_files(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared, meters: &Meters, st: &mut Gui, o: Pos2, now: f64) {
     // the modules where they really are (the order is the user's)
     let (top_r, bot_r) = osc_page_rects(&st.ucfg, o);
     let (area_a, area_b, area_c) = (top_r[1], top_r[2], top_r[3]);
-    let area_n = Rect::from_min_max(top_r[0].min + Vec2::new(0.0, 182.0), top_r[0].max);
+    let area_n = Rect::from_min_max(top_r[0].min + Vec2::new(0.0, 212.0), top_r[0].max);
     // every oscillator has three targets while a file is dragged: wavetable / sample / granular
     let zone = |a: Rect, k: usize| Rect::from_min_size(Pos2::new(a.left(), a.top() + a.height() / 3.0 * k as f32), Vec2::new(a.width(), a.height() / 3.0)).shrink(3.0);
-    let hovering = ui.input(|i| !i.raw.hovered_files.is_empty()) && st.tab == 0 && st.overlay == Overlay::None;
+    let hovering = (ui.input(|i| !i.raw.hovered_files.is_empty()) || st.fb.drag.is_some()) && st.tab == 0 && st.overlay == Overlay::None;
     let fade = ui.ctx().animate_bool_with_time(egui::Id::new("dropfade"), hovering, 0.15);
     if hovering {
         st.zones_seen = now;
@@ -1209,10 +1289,42 @@ fn drop_files(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Share
             }
         }
         draw(area_n.shrink(3.0), "NOISE SAMPLE");
-        painter.text(Pos2::new(o.x + 560.0, o.y + 560.0), Align2::CENTER_CENTER, format!("Audio: {}. Also .nyp, .sfz, .theme, PNG / JPG", crate::audio::EXTS_TEXT), mono(11.0), WHITE().gamma_multiply(fade));
+        let g = painter.layout_no_wrap(format!("Audio: {}. Also .nyp, .sfz, .theme, PNG / JPG", crate::audio::EXTS_TEXT), mono(11.0), WHITE().gamma_multiply(fade));
+        let hr = Rect::from_center_size(Pos2::new(o.x + 612.0, o.y + theme::LOW_Y + 16.0), g.size() + Vec2::new(24.0, 14.0));
+        painter.rect_filled(hr, rad(6), Color32::from_black_alpha((235.0 * fade) as u8));
+        painter.galley(hr.min + Vec2::new(12.0, 7.0), g, WHITE().gamma_multiply(fade));
     }
     let mut dropped: Vec<PathBuf> = ui.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
     let mut pos = ui.input(|i| i.pointer.hover_pos()).unwrap_or(area_a.center());
+    dropped.append(&mut st.pending_files);
+    // a sound dragged out of the file panel: a ghost under the pointer, loaded where it is let go
+    if let Some(path) = st.fb.drag.clone() {
+        let at = ui.input(|i| i.pointer.interact_pos()).unwrap_or(pos);
+        if ui.input(|i| i.pointer.any_down()) {
+            let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("fbghost")));
+            let label = path.file_name().and_then(|x| x.to_str()).unwrap_or("sound");
+            let g = painter.layout_no_wrap(label.to_string(), mono(11.0), Color32::BLACK);
+            let r = Rect::from_min_size(at + Vec2::new(12.0, 10.0), g.size() + Vec2::new(12.0, 8.0));
+            painter.rect_filled(r, rad(4), ACCENT());
+            painter.galley(r.min + Vec2::new(6.0, 4.0), g, Color32::BLACK);
+            ui.ctx().request_repaint();
+        } else {
+            st.fb.drag = None;
+            // only onto an oscillator or the noise module: letting go anywhere else cancels
+            if st.tab == 0 && [area_a, area_b, area_c, area_n].iter().any(|r| r.contains(at)) {
+                pos = at;
+                dropped.push(path);
+            }
+        }
+    }
+    // Ctrl+V with a file path or link on the clipboard
+    if ui.memory(|m| m.focused().is_none()) {
+        let pasted = ui.input(|i| i.events.iter().find_map(|e| match e {
+            egui::Event::Text(t) | egui::Event::Paste(t) if t.len() > 3 => crate::filebrowser::pasted_path(t),
+            _ => None,
+        }));
+        dropped.extend(pasted);
+    }
     // a file window that closed: its files are handled as if dropped where its button is
     let picked = st.pick.as_ref().and_then(|(pend, _)| pend.poll());
     if let Some(res) = picked {
@@ -1394,6 +1506,8 @@ fn drop_files(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Share
                 let loaded = load_osc_sample(setter, p, shared, so, &path);
                 if loaded.is_ok() {
                     set_e(setter, &osc(p, so).mode, if gran { OscMode::Granular } else { OscMode::Sample });
+                    // a sound put on an oscillator should be heard
+                    set_b(setter, &osc(p, so).on, true);
                 }
                 match loaded {
                     Ok(n) => msgs.push(format!("sample {n} loaded into OSC {}", OSC_NAMES[so])),
@@ -1413,7 +1527,10 @@ fn drop_files(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Share
                     }
                 }
                 match load_table(setter, p, shared, o_i, &TblSrc::File(path.clone()), st.frame_size) {
-                    Ok(n) => msgs.push(format!("wavetable {n} loaded into OSC {}", OSC_NAMES[o_i])),
+                    Ok(n) => {
+                        set_b(setter, &osc(p, o_i).on, true);
+                        msgs.push(format!("wavetable {n} loaded into OSC {}", OSC_NAMES[o_i]));
+                    }
                     Err(e) => msgs.push(format!("wavetable failed: {e}")),
                 }
             }
@@ -1464,7 +1581,8 @@ fn table_overlay(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Sh
     let items: Vec<BItem> = st.tables.iter().map(|(b, _)| BItem { name: b.name.clone(), cat: b.cat.clone(), fav: false, user: b.user, rating: 0, tags: vec![] }).collect();
     let cur = wave_name(p, oi);
     let sel = st.tables.iter().position(|(b, _)| b.name == cur);
-    let act = browse::browser(ui, area, &format!("WAVETABLES  -  OSC {}", OSC_NAMES[oi.min(2)]), &items, sel, &mut st.tbs, false, "tables");
+    let tables = &st.tables;
+    let act = browse::browser(ui, area, &format!("WAVETABLES  -  OSC {}", OSC_NAMES[oi.min(2)]), &items, sel, &mut st.tbs, false, "tables", Some(&|i| table_thumb(tables, i)));
     let f = browse::footer(area);
     let y = f.top() + 4.0;
     ui.painter().text(Pos2::new(f.left(), y + 12.0), Align2::LEFT_CENTER, "IMPORT FRAME SIZE", mono(10.0), DIM());
@@ -1506,7 +1624,7 @@ fn noise_overlay(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Sh
     let items: Vec<BItem> = list.iter().map(|e| BItem { name: e.name.clone(), cat: e.cat.clone(), fav: false, user: true, rating: 0, tags: vec![] }).collect();
     let cur = p.noise_sample.lock().map(|g| crate::sample::encoded_name(&g)).unwrap_or_default();
     let sel = list.iter().position(|e| e.name == cur);
-    let act = browse::browser(ui, area, if want_sfz { "MULTISAMPLES (.sfz)" } else { "NOISE / SAMPLES" }, &items, sel, &mut st.nbs, false, "noises");
+    let act = browse::browser(ui, area, if want_sfz { "MULTISAMPLES (.sfz)" } else { "NOISE / SAMPLES" }, &items, sel, &mut st.nbs, false, "noises", None);
     let f = browse::footer(area);
     let y = f.top() + 4.0;
     if want_sfz {
@@ -1632,9 +1750,16 @@ pub fn dark_box(ui: &Ui, r: Rect) {
 
 /// A power button: a small round switch (on = lit ring and dot), Serum-style module power.
 pub fn power_btn(ui: &mut Ui, setter: &ParamSetter, p: &BoolParam, c: Pos2, tip: &str) {
-    let r = Rect::from_center_size(c, Vec2::splat(18.0));
-    let resp = ui.interact(r, egui::Id::new(("pwr", p.as_ptr())), Sense::click()).on_hover_text(tip);
     let on = p.value();
+    if power_btn_as(ui, c, on, tip) {
+        set_b(setter, p, !on);
+    }
+}
+
+/// The power button's look; returns true when clicked.
+pub fn power_btn_as(ui: &mut Ui, c: Pos2, on: bool, tip: &str) -> bool {
+    let r = Rect::from_center_size(c, Vec2::splat(18.0));
+    let resp = ui.interact(r, egui::Id::new(("pwr", c.x as i32, c.y as i32)), Sense::click()).on_hover_text(tip);
     let pa = ui.painter();
     let col = if on { ACCENT() } else if resp.hovered() { WHITE() } else { shade(0.388) };
     pa.circle_filled(c, 8.5, if on { mix(PANEL(), ACCENT(), 0.18) } else { shade(0.012) });
@@ -1644,9 +1769,7 @@ pub fn power_btn(ui: &mut Ui, setter: &ParamSetter, p: &BoolParam, c: Pos2, tip:
     }).collect();
     pa.add(egui::Shape::line(pts, PathStroke::new(1.5_f32, col)));
     pa.line_segment([c - Vec2::new(0.0, 6.5), c - Vec2::new(0.0, 1.5)], Stroke::new(1.5_f32, col));
-    if resp.clicked() {
-        set_b(setter, p, !on);
-    }
+    resp.clicked()
 }
 
 /// Small value box with a caption (OCT / SEM / FIN): drag up / down, wheel, double-click = default.
@@ -1716,6 +1839,8 @@ fn apply_visuals(ctx: &egui::Context) {
             v.widgets.open.bg_stroke = Stroke::new(1.0_f32, DIM());
             v.widgets.open.corner_radius = rad(5);
     ctx.set_visuals(v);
+    // tooltips wait for the pointer to rest, so they do not cover the controls while you work
+    ctx.style_mut(|s| s.interaction.tooltip_delay = 0.7);
 }
 
 /// Start of a frame: the active theme's palette, egui visuals and picture textures.
@@ -1753,13 +1878,13 @@ fn osc_page_rects(c: &UiCfg, o: Pos2) -> ([Rect; 5], [Rect; 3]) {
     let mut top = [Rect::NOTHING; 5];
     let mut x = 14.0;
     for &m in &c.top {
-        top[m] = Rect::from_min_size(Pos2::new(o.x + x, o.y + 56.0), Vec2::new(theme::TOP_W[m], 336.0));
+        top[m] = Rect::from_min_size(Pos2::new(o.x + x, o.y + 56.0), Vec2::new(theme::TOP_W[m], theme::TOP_H));
         x += theme::TOP_W[m] + 6.0;
     }
     let mut bot = [Rect::NOTHING; 3];
     let mut x = 182.0;
     for &m in &c.bot {
-        bot[m] = Rect::from_min_size(Pos2::new(o.x + x, o.y + 398.0), Vec2::new(theme::BOT_W[m], 372.0));
+        bot[m] = Rect::from_min_size(Pos2::new(o.x + x, o.y + theme::LOW_Y), Vec2::new(theme::BOT_W[m], theme::LOW_H));
         x += theme::BOT_W[m] + 6.0;
     }
     (top, bot)
@@ -1885,21 +2010,21 @@ fn osc_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared
     let dx = r.left() + 8.0;
     if op.mode.value() == OscMode::Multisample || sm {
         // display on the left, the sample controls in a column on the right
-        let disp = Rect::from_min_max(Pos2::new(dx, r.top() + 64.0), Pos2::new(r.right() - 136.0, r.top() + 196.0));
+        let disp = Rect::from_min_max(Pos2::new(dx, r.top() + 64.0), Pos2::new(r.right() - 136.0, r.top() + 256.0));
         if op.mode.value() == OscMode::Multisample {
             multi_panel(ui, setter, p, shared, st, r, o, disp);
         } else {
             sample_panel(ui, setter, p, shared, st, r, o, disp);
         }
     } else {
-        let disp = Rect::from_min_max(Pos2::new(dx, r.top() + 64.0), Pos2::new(r.right() - 8.0, r.top() + 174.0));
+        let disp = Rect::from_min_max(Pos2::new(dx, r.top() + 64.0), Pos2::new(r.right() - 8.0, r.top() + 238.0));
         let wname = wave_name(p, o);
         let tbl = cur_table(shared, p, o);
         if wave_display(ui, setter, disp, op, &tbl, &wname, &format!("wavedisp{o}")) {
             st.open_edit(shared, p, o);
         }
         // name bar under the wave: < name > (menu by category with a preview), EDIT
-        let tbar = Rect::from_min_max(Pos2::new(dx, r.top() + 177.0), Pos2::new(r.right() - 8.0, r.top() + 197.0));
+        let tbar = Rect::from_min_max(Pos2::new(dx, r.top() + 241.0), Pos2::new(r.right() - 8.0, r.top() + 261.0));
         let list_len = st.tables.len().max(1);
         let cur_i = st.tables.iter().position(|(b, _)| b.name == wname);
         let mut step: Option<usize> = None;
@@ -1931,7 +2056,7 @@ fn osc_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, shared: &Shared
         }
     }
     // warp row (wavetable / spectral)
-    let wy = r.top() + 201.0;
+    let wy = r.top() + 265.0;
     let ww = (r.width() - 24.0) / 2.0;
     if !sm && op.mode.value() != OscMode::Multisample {
         warp_combo(ui, setter, op, &op.warp_mode, &op.fm_src, &format!("warpm{o}"), Rect::from_min_size(Pos2::new(r.left() + 8.0, wy), Vec2::new(ww, 20.0)), o);
@@ -1984,8 +2109,8 @@ fn osc_knobs(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, r
     let (pos_d, wrp_d, lvl_d, pan_d, bl_d) = match o { 0 => (ModDst::APos, ModDst::AWarp, ModDst::ALevel, ModDst::APan, ModDst::ABlend), 1 => (ModDst::BPos, ModDst::BWarp, ModDst::BLevel, ModDst::BPan, ModDst::BBlend), _ => (ModDst::CPos, ModDst::CWarp, ModDst::CLevel, ModDst::CPan, ModDst::CBlend) };
     let w2 = ((r.width() - 16.0) / 7.0).floor();
     let x0 = r.left() + 8.0;
-    let y1 = r.top() + 220.0;
-    let y2 = r.top() + 274.0;
+    let y1 = r.top() + 293.0;
+    let y2 = r.top() + 357.0;
     let w4 = ((r.width() - 16.0) / 4.0).floor();
     // ---- row 1: unison
     if sm && op.mode.value() == OscMode::Granular {
@@ -2071,6 +2196,28 @@ fn osc_knobs(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, r
 
 /// The wavetable drop-down: by category, with a picture of the table under the pointer.
 /// Returns an index into the table list, or `usize::MAX` for "open the browser".
+/// A few frames of a wavetable, for its picture.
+fn table_thumb<B>(tables: &[(B, TblSrc)], i: usize) -> Option<Vec<Vec<f32>>> {
+    let pics = |t: &Table| -> Vec<Vec<f32>> {
+        let n = t.frames().clamp(1, 6);
+        (0..n)
+            .map(|f| {
+                let mut v = vec![0.0; 160];
+                t.display_frame(if n > 1 { f as f32 / (n - 1) as f32 } else { 0.0 }, &mut v);
+                v
+            })
+            .collect()
+    };
+    match &tables.get(i)?.1 {
+        TblSrc::Lib(n) => crate::wavelib::preview(n, 6, 160),
+        TblSrc::Builtin(k) => Some(pics(&wavetable::tables().t[*k])),
+        TblSrc::File(path) => {
+            let w = crate::wav::read(path).ok()?;
+            Some(pics(&wavetable::from_audio(&w.mono, w.clm, 0)?))
+        }
+    }
+}
+
 fn table_menu(ui: &mut Ui, st: &Gui, o: usize, rect: Rect, current: &str) -> Option<usize> {
     use crate::menus::{Group, Item};
     let mut menu = vec![Group { name: String::new(), items: vec![Item { label: "Browse all...".into(), id: usize::MAX, on: false }] }];
@@ -2082,20 +2229,9 @@ fn table_menu(ui: &mut Ui, st: &Gui, o: usize, rect: Rect, current: &str) -> Opt
             None => menu.push(Group { name: cat, items: vec![it] }),
         }
     }
+    // user files are not read just for the hover picture
     let preview = |i: usize| -> Option<Vec<Vec<f32>>> {
-        match st.tables.get(i).map(|t| &t.1)? {
-            TblSrc::Lib(n) => crate::wavelib::preview(n, 6, 160),
-            TblSrc::Builtin(k) => {
-                let t = &wavetable::tables().t[*k];
-                Some((0..6).map(|f| {
-                    let mut v = vec![0.0; 160];
-                    t.display_frame(f as f32 / 5.0, &mut v);
-                    v
-                }).collect())
-            }
-            // user files are not read just for a picture
-            TblSrc::File(_) => None,
-        }
+        if matches!(st.tables.get(i), Some((_, TblSrc::File(_)))) { None } else { table_thumb(&st.tables, i) }
     };
     crate::menus::cat_menu(ui, &format!("table{o}"), rect, current, 10.5, &menu, Some(&preview))
 }
@@ -2799,7 +2935,7 @@ fn filter_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui
     for k in 0..2 {
         let on = if k == 0 { p.f1.fl_on.value() } else { p.f2.fl_on.value() };
         let lbl = format!("{}{}", k + 1, if on { "" } else { "\u{b7}" });
-        if pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 98.0 + 30.0 * k as f32, r.top() + 5.0), Vec2::new(28.0, 24.0)), &lbl, fi == k, "Edit filter 1 / filter 2") {
+        if pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 70.0 + 28.0 * k as f32, r.top() + 5.0), Vec2::new(26.0, 24.0)), &lbl, fi == k, "Edit filter 1 / filter 2") {
             st.filt_sel = k;
         }
     }
@@ -2807,8 +2943,8 @@ fn filter_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui
     if pill_tip(ui, Rect::from_min_size(Pos2::new(r.right() - 98.0, r.top() + 6.0), Vec2::new(42.0, 22.0)), "SER", p.fl_serial.value(), "Series: filter 1 feeds filter 2 (off = two parallel filters, sources are routed with the ROUTE buttons)") {
         set_b(setter, &p.fl_serial, !p.fl_serial.value());
     }
-    filter_combo(ui, setter, &fl.fl_type, &format!("filter_type{fi}"), Rect::from_min_size(Pos2::new(r.left() + 162.0, r.top() + 5.0), Vec2::new(r.width() - 162.0 - 104.0, 24.0)), 12.0);
-    let d = Rect::from_min_size(Pos2::new(r.left() + 12.0, r.top() + 36.0), Vec2::new(r.width() - 24.0, (r.height() - 186.0).clamp(70.0, 150.0)));
+    filter_combo(ui, setter, &fl.fl_type, &format!("filter_type{fi}"), Rect::from_min_size(Pos2::new(r.left() + 128.0, r.top() + 5.0), Vec2::new(r.width() - 128.0 - 102.0, 24.0)), 12.0);
+    let d = Rect::from_min_size(Pos2::new(r.left() + 12.0, r.top() + 36.0), Vec2::new(r.width() - 24.0, (r.height() - 186.0).clamp(70.0, 260.0)));
     let is_custom = fl.fl_type.value() == FilterType::Custom;
     // drag in the graph: left / right = cutoff, up / down = resonance
     if !is_custom {
@@ -2932,12 +3068,12 @@ fn sub_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, r
     ui.painter().text(Pos2::new(r.left() + 32.0, r.top() + 15.0), Align2::LEFT_CENTER, "SUB", mono(12.0), if p.sub_on.value() { WHITE() } else { DIM() });
     lower::out_button(ui, setter, p, st, Rect::from_min_size(Pos2::new(r.right() - 28.0, r.top() + 5.0), Vec2::new(22.0, 20.0)), 0);
     ui.set_opacity(if p.sub_on.value() { 1.0 } else { 0.55 });
-    enum_combo_sz(ui, setter, &p.sub_wave, "sub_wave", Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 38.0), Vec2::new(r.width() - 16.0, 22.0)), 10.5);
+    enum_combo_sz(ui, setter, &p.sub_wave, "sub_wave", Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 40.0), Vec2::new(r.width() - 16.0, 22.0)), 10.5);
     let hw = (r.width() - 16.0) / 2.0;
-    val_box(ui, setter, &p.sub_oct, Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 66.0), Vec2::new(r.width() - 16.0, 30.0)), "OCTAVE", "Sub octave");
+    val_box(ui, setter, &p.sub_oct, Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 76.0), Vec2::new(r.width() - 16.0, 32.0)), "OCTAVE", "Sub octave");
     mdst(ModDst::SubLevel);
-    knob_s(ui, setter, &p.sub_level, "LEVEL", cell(r.left() + 8.0, r.top() + 102.0, hw), "Sub level", false);
-    knob_s(ui, setter, &p.sub_pan, "PAN", cell(r.left() + 8.0 + hw, r.top() + 102.0, hw), "Sub stereo position", true);
+    knob_s(ui, setter, &p.sub_level, "LEVEL", cell(r.left() + 8.0, r.top() + 132.0, hw), "Sub level", false);
+    knob_s(ui, setter, &p.sub_pan, "PAN", cell(r.left() + 8.0 + hw, r.top() + 132.0, hw), "Sub stereo position", true);
     ui.set_opacity(1.0);
 }
 
@@ -2945,27 +3081,27 @@ fn sub_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, r
 fn noise_panel(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, r: Rect) {
     module_bg(ui, r);
     let on = p.noise_on.value() && p.noise_type.value() != NoiseType::None;
-    lower::noise_power(ui, setter, p, Pos2::new(r.left() + 16.0, r.top() + 15.0), on);
+    lower::noise_power(ui, setter, p, Pos2::new(r.left() + 16.0, r.top() + 15.0));
     lower::out_button(ui, setter, p, st, Rect::from_min_size(Pos2::new(r.right() - 28.0, r.top() + 5.0), Vec2::new(22.0, 20.0)), 4);
     ui.painter().text(Pos2::new(r.left() + 28.0, r.top() + 15.0), Align2::LEFT_CENTER, "NOISE", mono(12.0), if on { WHITE() } else { DIM() });
-    noise_combo(ui, setter, &p.noise_type, "noise_type", Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 38.0), Vec2::new(r.width() - 16.0, 22.0)));
+    noise_combo(ui, setter, &p.noise_type, "noise_type", Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 40.0), Vec2::new(r.width() - 16.0, 22.0)));
     let is_sample = p.noise_type.value() == NoiseType::Sample;
     let sname = p.noise_sample.lock().map(|g| crate::sample::encoded_name(&g)).unwrap_or_default();
     let label = if is_sample && !sname.is_empty() { sname.chars().take(12).collect() } else { "FILES...".to_string() };
-    if pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 64.0), Vec2::new(r.width() - 16.0 - 52.0, 20.0)), &label, is_sample, "Choose an audio file from the Noises folder as a noise / sample source") {
+    if pill_tip(ui, Rect::from_min_size(Pos2::new(r.left() + 8.0, r.top() + 74.0), Vec2::new(r.width() - 16.0 - 52.0, 20.0)), &label, is_sample, "Choose an audio file from the Noises folder as a noise / sample source") {
         st.rescan();
         st.smp_target = None;
         st.overlay = Overlay::Noises;
     }
     ui.set_opacity(if on { 1.0 } else { 0.55 });
     let tw = (r.width() - 16.0) / 3.0;
-    let ky = r.top() + 88.0;
+    let ky = r.top() + 118.0;
     mdst(ModDst::NoiseLevel);
     knob_s(ui, setter, &p.noise_level, "LEVEL", cell(r.left() + 8.0, ky, tw), "Noise level", false);
     knob_s(ui, setter, &p.noise_pan, "PAN", cell(r.left() + 8.0 + tw, ky, tw), "Noise stereo position", true);
     mdst(ModDst::NoisePitch);
     knob_s(ui, setter, &p.noise_pitch, "PITCH", cell(r.left() + 8.0 + tw * 2.0, ky, tw), "Noise pitch in semitones: shifts the noise colour (or a sample) up / down. Pitch bend moves it too", true);
-    let by = r.top() + 64.0;
+    let by = r.top() + 74.0;
     if pill_tip(ui, Rect::from_min_size(Pos2::new(r.right() - 58.0, by), Vec2::new(24.0, 20.0)), "K", p.noise_key.value(), "KEY: noise pitch follows the keyboard (and glide)") {
         set_b(setter, &p.noise_key, !p.noise_key.value());
     }
@@ -3204,10 +3340,12 @@ fn mod_tab_chip(ui: &mut Ui, p: &SynthParams, rr: Rect, label: &str, src: ModSrc
     for k in 0..3 {
         pa.circle_filled(Pos2::new(rr.left() + 7.0, rr.top() + 7.0 + k as f32 * 4.0), 1.1, if sel || used { col } else { MID() });
     }
-    pa.text(Pos2::new(rr.center().x + 4.0, rr.center().y + 1.0), Align2::CENTER_CENTER, label, mono(10.0), if dragging { Color32::BLACK } else if sel { WHITE() } else { DIM() });
     let uses = source_uses(src);
+    // a used modulator carries a counter on the right: the name steps aside so they never overlap
+    let tx = rr.center().x + if uses > 0 { -2.0 } else { 4.0 };
+    pa.text(Pos2::new(tx, rr.center().y + 1.0), Align2::CENTER_CENTER, label, mono(10.0), if dragging { Color32::BLACK } else if sel { WHITE() } else { DIM() });
     if uses > 0 && !dragging {
-        let bc = Pos2::new(rr.right() - 6.0, rr.top() + 6.0);
+        let bc = Pos2::new(rr.right() - 8.0, rr.center().y + 1.0);
         pa.circle_filled(bc, 5.0, col);
         pa.text(bc, Align2::CENTER_CENTER, uses.to_string(), mono(7.5), Color32::BLACK);
     }
@@ -4654,7 +4792,40 @@ fn wheel(ui: &mut Ui, r: Rect, id: &str, pos: f32, out: &std::sync::atomic::Atom
     pn.rect_filled(Rect::from_center_size(Pos2::new(r.center().x, y), Vec2::new(r.width() - 4.0, 6.0)), rad(2), WHITE());
 }
 
-fn keyboard(ui: &mut Ui, meters: &Meters, r: Rect) {
+/// A soft light falling from the top of `r` (the scale notes on a key).
+pub fn fade_top(painter: &egui::Painter, r: Rect, col: Color32, strength: f32, depth: f32) {
+    if strength <= 0.01 {
+        return;
+    }
+    let top = col.gamma_multiply(strength.clamp(0.0, 1.0));
+    let y = r.top() + r.height() * depth;
+    let mut m = egui::Mesh::default();
+    for (pos, c) in [(r.left_top(), top), (r.right_top(), top), (Pos2::new(r.right(), y), Color32::TRANSPARENT), (Pos2::new(r.left(), y), Color32::TRANSPARENT)] {
+        m.colored_vertex(pos, c);
+    }
+    m.add_triangle(0, 1, 2);
+    m.add_triangle(0, 2, 3);
+    painter.add(egui::Shape::mesh(m));
+    painter.rect_filled(Rect::from_min_size(r.min, Vec2::new(r.width(), 3.0)), CornerRadius::ZERO, top);
+}
+
+/// The colour a key carries for the chosen KEY / SCALE: root, in the scale, or nothing.
+pub fn scale_mark(p: &SynthParams, n: u8) -> Option<Color32> {
+    let scale = p.key_scale.value();
+    if scale == crate::params::ScaleType::Off {
+        return None;
+    }
+    let rel = (n as i32 - p.key_root.value()).rem_euclid(12);
+    if rel == 0 {
+        Some(palette().c[K::KEY_ROOT])
+    } else if scale.degrees().contains(&rel) {
+        Some(palette().c[K::KEY_SCALE])
+    } else {
+        None
+    }
+}
+
+fn keyboard(ui: &mut Ui, p: &SynthParams, meters: &Meters, r: Rect) {
     const FIRST: u8 = 36; // C2
     const LAST: u8 = 96; // C7
     let is_black = |n: u8| matches!(n % 12, 1 | 3 | 6 | 8 | 10);
@@ -4671,7 +4842,8 @@ fn keyboard(ui: &mut Ui, meters: &Meters, r: Rect) {
             white_rect(wi)
         }
     };
-    let resp = ui.interact(r, egui::Id::new("onscreen_keys"), Sense::click_and_drag()).on_hover_text("Click / drag to play notes (C2 - C7)");
+    // no tooltip here: it would cover the KEY and SCALE boxes above the keys
+    let resp = ui.interact(r, egui::Id::new("onscreen_keys"), Sense::click_and_drag());
     let key_at = |pt: Pos2| -> Option<u8> {
         if !r.contains(pt) {
             return None;
@@ -4695,19 +4867,31 @@ fn keyboard(ui: &mut Ui, meters: &Meters, r: Rect) {
         });
     }
     let painter = ui.painter();
+    let pal = palette();
     painter.rect_filled(r.expand(2.0), rad(4), shade(-0.040));
+    let sounding = |n: u8| meters.is_sounding(n) || meters.gui_keys[n as usize].load(std::sync::atomic::Ordering::Relaxed);
     for (i, n) in whites.iter().enumerate() {
         let kr = white_rect(i).shrink2(Vec2::new(0.5, 0.0));
-        let on = meters.is_sounding(*n) || meters.gui_keys[*n as usize].load(std::sync::atomic::Ordering::Relaxed);
-        painter.rect_filled(kr, CornerRadius { nw: radu(0), ne: radu(0), sw: radu(3), se: radu(3) }, if on { shade(0.450) } else { shade(0.889) });
+        let on = sounding(*n);
+        painter.rect_filled(kr, CornerRadius { nw: radu(0), ne: radu(0), sw: radu(3), se: radu(3) }, if on { pal.c[K::KEY_DOWN] } else { pal.c[K::KEY_WHITE] });
+        if !on {
+            if let Some(c) = scale_mark(p, *n) {
+                fade_top(painter, kr, c, pal.scale_hl, 0.95);
+            }
+        }
         if n % 12 == 0 {
-            painter.text(Pos2::new(kr.center().x, kr.bottom() - 7.0), Align2::CENTER_CENTER, format!("C{}", *n as i32 / 12 - 1), mono(8.5), shade(0.194));
+            painter.text(Pos2::new(kr.center().x, kr.bottom() - 7.0), Align2::CENTER_CENTER, format!("C{}", *n as i32 / 12 - 1), mono(8.5), pal.c[K::KEY_BLACK]);
         }
     }
     for n in (FIRST..=LAST).filter(|n| is_black(*n)) {
         let kr = key_rect(n);
-        let on = meters.is_sounding(n) || meters.gui_keys[n as usize].load(std::sync::atomic::Ordering::Relaxed);
-        painter.rect_filled(kr, CornerRadius { nw: radu(0), ne: radu(0), sw: radu(2), se: radu(2) }, if on { shade(0.575) } else { shade(-0.000) });
+        let on = sounding(n);
+        painter.rect_filled(kr, CornerRadius { nw: radu(0), ne: radu(0), sw: radu(2), se: radu(2) }, if on { pal.c[K::KEY_DOWN] } else { pal.c[K::KEY_BLACK] });
+        if !on {
+            if let Some(c) = scale_mark(p, n) {
+                fade_top(painter, kr, c, pal.scale_hl, 0.95);
+            }
+        }
         painter.rect_stroke(kr, CornerRadius { nw: radu(0), ne: radu(0), sw: radu(2), se: radu(2) }, Stroke::new(1.0_f32, shade(0.194)), StrokeKind::Inside);
     }
 }
@@ -5146,14 +5330,14 @@ fn theme_page(ui: &mut Ui, st: &mut Gui, c: Rect, now: f64) {
     let mut pal = st.ucfg.pal;
     for (n, &i) in theme::SLOT_ORDER.iter().enumerate() {
         let (_, label, tip) = theme::SLOTS[i];
-        let (col, row) = (n / 11, n % 11);
+        let (col, row) = (n / 14, n % 14);
         let x = x1 + 252.0 * col as f32;
-        let y = c.top() + 24.0 + 25.0 * row as f32;
-        let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(244.0, 22.0));
+        let y = c.top() + 22.0 + 22.0 * row as f32;
+        let r = Rect::from_min_size(Pos2::new(x, y), Vec2::new(244.0, 20.0));
         let used = !(i >= K::OSC && !pal.by_cat);
         pa.text(Pos2::new(r.left() + 2.0, r.center().y), Align2::LEFT_CENTER, label, mono(9.5), if used { shade(0.8) } else { MID() });
         pa.text(Pos2::new(r.right() - 64.0, r.center().y), Align2::RIGHT_CENTER, theme::hex(pal.c[i]), mono(8.5), DIM());
-        let br = Rect::from_min_size(Pos2::new(r.right() - 56.0, r.top() + 1.0), Vec2::new(52.0, 20.0));
+        let br = Rect::from_min_size(Pos2::new(r.right() - 56.0, r.top() + 1.0), Vec2::new(52.0, 18.0));
         ui.scope_builder(egui::UiBuilder::new().max_rect(br), |ui| {
             ui.spacing_mut().interact_size = br.size();
             let resp = egui::color_picker::color_edit_button_srgba(ui, &mut pal.c[i], egui::color_picker::Alpha::Opaque);
@@ -5161,7 +5345,7 @@ fn theme_page(ui: &mut Ui, st: &mut Gui, c: Rect, now: f64) {
         });
     }
     // style
-    let sy = c.top() + 24.0 + 25.0 * 11.0 + 12.0;
+    let sy = c.top() + 22.0 + 22.0 * 14.0 + 14.0;
     head(x1, sy, "STYLE");
     if pill_tip(ui, Rect::from_min_size(Pos2::new(x1, sy + 14.0), Vec2::new(240.0, 24.0)), if pal.by_cat { "COLOUR BY CATEGORY: ON" } else { "COLOUR BY CATEGORY: OFF" }, pal.by_cat, "On: every oscillator, the filter, envelopes, LFOs, effects ... in their own colour. Off: ACCENT everywhere.") {
         pal.by_cat = !pal.by_cat;
@@ -5176,6 +5360,7 @@ fn theme_page(ui: &mut Ui, st: &mut Gui, c: Rect, now: f64) {
     theme_slider(ui, sl(2), "PICTURE DARKEN", &mut pal.dim, 0.0, 0.95, 0.55, "Darkens the window picture so the controls stay easy to read");
     theme_slider(ui, sl(3), "PICTURE SOFTNESS", &mut pal.soft, 0.0, 1.0, 0.25, "Blurs the window picture: soft colour instead of busy detail");
     theme_slider(ui, sl(4), "MODULE PICTURES", &mut pal.mod_img, 0.0, 1.0, 0.3, "Strength of all pictures inside the modules (each one also has its own strength, under the pictures)");
+    theme_slider(ui, sl(5), "SCALE HIGHLIGHT", &mut pal.scale_hl, 0.0, 1.0, 0.8, "How strongly the notes of the chosen scale are marked on the keyboard (0 = off)");
 
     // ------------------------------------------------ pictures
     let x2 = c.left() + 874.0;

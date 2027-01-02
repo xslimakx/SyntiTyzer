@@ -34,7 +34,7 @@ A Serum-style wavetable synthesizer with a black / grey / white design where eve
 | **Sequencing+** | 12 arp pattern banks, clip swing / sync-to-host / **capture from your playing** / **automation lane**, **MIDI out** of arp and clip notes, key lock (scale quantizer), oscillator copy/paste |
 | **Effects** | **Effect rack**: up to 10 effects per bus, any order, the **same effect as often as you like** (Hyper/Dimension, Distortion, Flanger, Phaser, Chorus, Delay, Compressor (3-band + upward = OTT), Reverb, EQ, Filter, **Bode** frequency shifter with shift / ring mod / spread + LFO + feedback, Utility); **MAIN chain plus two FX buses** (save and load chains) with series / parallel / low-high / low-mid-high / mid-side routing; 14 distortion shapers, reverb algorithms incl. **Convolve** (your own impulse response), Delay HQ; live graph for every effect |
 | **Arpeggiator** | 7 patterns + **16-step Pattern editor**, 18 rates incl. triplets/dotted, gate, swing, octaves, hold |
-| **Browser** | folders, sortable columns, search, favorites, **star ratings and tags**, author and description |
+| **Browser** | FILES panel for your sounds, wavetable cards with wave pictures, preset folders, sortable columns, search, favorites, **star ratings and tags**, author and description |
 | **Layout** | Serum-style pages: OSC / MIX / FX / MATRIX / GLOBAL, main menu, CLIP / ARP beside the keyboard; the modules of the OSC page can be rearranged (drag one onto another) |
 | **Themes** | 5 built-in themes, a colour picker for all 20 colours, roundness, see-through panels, a **background picture for the window and for each module type**; save a theme as one `.theme` file (pictures inside) and send it, drop a received one onto the window |
 | **Workflow** | Undo / redo (Ctrl+Z / Ctrl+Y), SETTINGS tab (A4 / scale tuning, MIDI channel, velocity curve) |
@@ -48,6 +48,8 @@ A Serum-style wavetable synthesizer with a black / grey / white design where eve
 ![Custom point filter](docs/img/filter_points.png)
 
 **Audio files:** WAV, FLAC, MP3, OGG Vorbis, AIFF, M4A / AAC / ALAC, CAF and MKA load everywhere a sound is loaded (wavetable, sample, granular, noise, impulse response, SFZ).
+
+**FILES panel:** your folders inside the synth, with listening and dragging a sound straight onto an oscillator. It does not depend on the host passing file drops.
 
 **Drag and drop:** drop an audio file onto the top, middle or bottom of an oscillator to load it as a wavetable, sample or granular source, onto the SUB/NOISE panel to use it as a noise sample, drop a `.nyp` file anywhere to load a preset, a `.theme` file to add a theme, or a PNG / JPG onto a module to use it as that module's picture. Dropped files are also copied into your library folders (works on Linux/X11, Windows and macOS hosts that pass file drops to plugins).
 
