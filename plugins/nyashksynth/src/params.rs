@@ -1470,12 +1470,15 @@ pub struct MapP {
     /// notes outside the key range are moved into it by octaves
     #[id = "fo"]
     pub fold: BoolParam,
+    /// outside its ranges the source is silent but keeps modulating the others (FM / AM / RM)
+    #[id = "wp"]
+    pub warp: BoolParam,
 }
 
 impl MapP {
     pub fn new() -> Self {
         let r = |n: &str, d: i32| IntParam::new(n.to_string(), d, IntRange::Linear { min: 0, max: 127 });
-        Self { lo: r("Map Low Key", 0), hi: r("Map High Key", 127), vlo: r("Map Low Velocity", 0), vhi: r("Map High Velocity", 127), fold: BoolParam::new("Map Fold", false) }
+        Self { lo: r("Map Low Key", 0), hi: r("Map High Key", 127), vlo: r("Map Low Velocity", 0), vhi: r("Map High Velocity", 127), fold: BoolParam::new("Map Fold", false), warp: BoolParam::new("Map Warp", false) }
     }
 }
 
@@ -1726,6 +1729,30 @@ pub struct EnvParams {
     pub rel_curve: FloatParam,
     #[id = "il"]
     pub relegato: BoolParam,
+    /// BPM mode: the times follow the song tempo, snapped to note lengths
+    #[id = "bpm"]
+    pub sync: BoolParam,
+}
+
+/// Note lengths (in quarter notes) an envelope time can lock to.
+const ENV_STEPS: [(f32, &str); 20] = [
+    (0.0625, "1/64"), (0.083_333_3, "1/32T"), (0.125, "1/32"), (0.166_666_7, "1/16T"), (0.1875, "1/32D"),
+    (0.25, "1/16"), (0.333_333_3, "1/8T"), (0.375, "1/16D"), (0.5, "1/8"), (0.666_666_7, "1/4T"),
+    (0.75, "1/8D"), (1.0, "1/4"), (1.333_333_3, "1/2T"), (1.5, "1/4D"), (2.0, "1/2"),
+    (3.0, "1/2D"), (4.0, "1 BAR"), (8.0, "2 BAR"), (12.0, "3 BAR"), (16.0, "4 BAR"),
+];
+
+/// The note length nearest to `ms` at this tempo, as (milliseconds, name). Times shorter than
+/// half of the shortest note stay as they are (so "no delay" stays no delay).
+pub fn env_snap(ms: f32, bpm: f32) -> (f32, Option<&'static str>) {
+    let quarter = 60_000.0 / bpm.clamp(20.0, 999.0);
+    let beats = ms / quarter;
+    if beats < ENV_STEPS[0].0 * 0.5 {
+        return (ms, None);
+    }
+    let dist = |s: f32| (beats / s).ln().abs();
+    let best = ENV_STEPS.iter().fold(ENV_STEPS[0], |a, &b| if dist(b.0) < dist(a.0) { b } else { a });
+    (best.0 * quarter, Some(best.1))
 }
 
 impl EnvParams {
@@ -1741,6 +1768,7 @@ impl EnvParams {
             dec_curve: bi_param("Decay Slope", 0.0),
             rel_curve: bi_param("Release Slope", 0.0),
             relegato: BoolParam::new("Invert Legato", false),
+            sync: BoolParam::new("BPM Sync", false),
         }
     }
 }

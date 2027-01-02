@@ -192,7 +192,12 @@ pub fn cat_menu(ui: &mut Ui, key: &str, rect: Rect, text: &str, fs: f32, groups:
 
 /// Framed wave picture: the frames of a table stacked back to front.
 pub fn wave_box(ui: &Ui, r: Rect, frames: &[Vec<f32>]) {
-    let pa = ui.painter().with_clip_rect(r);
+    wave_box_clipped(ui, r, r, frames);
+}
+
+/// The same picture inside a scrolled list: drawn only where `clip` lets it.
+pub fn wave_box_clipped(ui: &Ui, r: Rect, clip: Rect, frames: &[Vec<f32>]) {
+    let pa = ui.painter().with_clip_rect(clip);
     pa.rect_filled(r, rad(4), egui::Color32::BLACK);
     pa.rect_stroke(r, rad(4), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
     let n = frames.len().max(1);

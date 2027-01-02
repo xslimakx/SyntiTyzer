@@ -45,7 +45,7 @@ pub fn footer(rect: Rect) -> Rect {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn browser(ui: &mut Ui, rect: Rect, title: &str, items: &[BItem], sel: Option<usize>, st: &mut BState, allow_fav: bool, id: &str) -> BAct {
+pub fn browser(ui: &mut Ui, rect: Rect, title: &str, items: &[BItem], sel: Option<usize>, st: &mut BState, allow_fav: bool, id: &str, thumbs: Option<&dyn Fn(usize) -> Option<Vec<Vec<f32>>>>) -> BAct {
     let mut act = BAct::None;
     ui.painter().rect_filled(rect, rad(8), shade(-0.025));
     ui.painter().rect_stroke(rect, rad(8), Stroke::new(1.0_f32, MID()), StrokeKind::Inside);
@@ -131,7 +131,12 @@ pub fn browser(ui: &mut Ui, rect: Rect, title: &str, items: &[BItem], sel: Optio
         .map(|(i, _)| i)
         .collect();
     let lpt = ui.painter().with_clip_rect(list_r.shrink(1.0));
-    let total = vis_idx.len() as f32 * row_h;
+    // with pictures the list becomes a grid of cards: the wave in a frame and its name under it
+    let grid = thumbs.is_some();
+    let cols = if grid { (((list_r.width() - 14.0) / 196.0).floor() as usize).max(1) } else { 1 };
+    let card = Vec2::new(((list_r.width() - 14.0 - 8.0 * (cols as f32 - 1.0)) / cols as f32).floor(), 132.0);
+    let pitch = if grid { card.y + 8.0 } else { row_h };
+    let total = vis_idx.len().div_ceil(cols) as f32 * pitch;
     let hovering = ui.input(|i| i.pointer.hover_pos()).map(|p| list_r.contains(p)).unwrap_or(false);
     if hovering {
         st.scroll -= ui.input(|i| i.smooth_scroll_delta.y);
@@ -139,16 +144,19 @@ pub fn browser(ui: &mut Ui, rect: Rect, title: &str, items: &[BItem], sel: Optio
     // keyboard: up / down moves the selection
     let (up, down) = ui.input(|i| (i.key_pressed(egui::Key::ArrowUp), i.key_pressed(egui::Key::ArrowDown)));
     let typing = ui.memory(|m| m.focused().is_some());
-    if (up || down) && !typing {
+    let (left, right) = ui.input(|i| (i.key_pressed(egui::Key::ArrowLeft), i.key_pressed(egui::Key::ArrowRight)));
+    let (left, right) = (grid && left, grid && right);
+    if (up || down || left || right) && !typing {
         if let Some(pos) = sel.and_then(|s| vis_idx.iter().position(|v| *v == s)) {
-            let np = if down { (pos + 1).min(vis_idx.len().saturating_sub(1)) } else { pos.saturating_sub(1) };
+            let step = if up || down { cols } else { 1 };
+            let np = if down || right { (pos + step).min(vis_idx.len().saturating_sub(1)) } else { pos.saturating_sub(step) };
             if np != pos {
                 act = BAct::Pick(vis_idx[np]);
-                let ny = np as f32 * row_h;
+                let ny = (np / cols) as f32 * pitch;
                 if ny < st.scroll {
                     st.scroll = ny;
-                } else if ny + row_h > st.scroll + list_r.height() {
-                    st.scroll = ny + row_h - list_r.height();
+                } else if ny + pitch > st.scroll + list_r.height() {
+                    st.scroll = ny + pitch - list_r.height();
                 }
             }
         } else if let Some(first) = vis_idx.first() {
@@ -156,7 +164,54 @@ pub fn browser(ui: &mut Ui, rect: Rect, title: &str, items: &[BItem], sel: Optio
         }
     }
     st.scroll = st.scroll.clamp(0.0, (total - list_r.height() + 4.0).max(0.0));
-    for (n, &i) in vis_idx.iter().enumerate() {
+    if let Some(thumb) = thumbs {
+        // only a few new pictures per frame, so a big library never stalls the window
+        let mut budget = 6;
+        for (n, &i) in vis_idx.iter().enumerate() {
+            let min = Pos2::new(list_r.left() + 5.0 + (n % cols) as f32 * (card.x + 8.0), list_r.top() + 5.0 + (n / cols) as f32 * pitch - st.scroll);
+            let cr = Rect::from_min_size(min, card);
+            if cr.bottom() < list_r.top() || cr.top() > list_r.bottom() {
+                continue;
+            }
+            let it = &items[i];
+            let resp = ui.interact(cr.intersect(list_r), egui::Id::new(("bcard", id, i)), Sense::click());
+            let on = sel == Some(i);
+            let hover = resp.hovered();
+            lpt.rect_filled(cr, rad(6), if on || hover { PANEL2() } else { shade(0.010) });
+            let key = egui::Id::new(("bthumb", id, &it.name, &it.cat, it.user));
+            let mut pic: Option<std::sync::Arc<Vec<Vec<f32>>>> = ui.data(|d| d.get_temp(key));
+            if pic.is_none() {
+                if budget > 0 {
+                    budget -= 1;
+                    let p = std::sync::Arc::new(thumb(i).unwrap_or_default());
+                    ui.data_mut(|d| d.insert_temp(key, p.clone()));
+                    pic = Some(p);
+                } else {
+                    ui.ctx().request_repaint();
+                }
+            }
+            let wr = Rect::from_min_max(cr.min + Vec2::splat(5.0), Pos2::new(cr.right() - 5.0, cr.bottom() - 33.0));
+            let vis = wr.intersect(list_r);
+            if vis.is_positive() {
+                if let Some(p) = pic.filter(|p| !p.is_empty()) {
+                    crate::menus::wave_box_clipped(ui, wr, vis, &p);
+                }
+            }
+            let nr = Rect::from_min_max(Pos2::new(cr.left() + 5.0, cr.bottom() - 28.0), cr.max - Vec2::splat(5.0));
+            lpt.rect_filled(nr, rad(4), if on { ACCENT() } else { shade(-0.020) });
+            lpt.rect_stroke(nr, rad(4), Stroke::new(1.0_f32, LINE()), StrokeKind::Inside);
+            let npt = lpt.with_clip_rect(nr.shrink(2.0).intersect(list_r));
+            npt.text(nr.center(), Align2::CENTER_CENTER, &it.name, mono(11.0), if on { Color32::BLACK } else { WHITE() });
+            if it.user {
+                lpt.text(Pos2::new(wr.right() - 5.0, wr.top() + 8.0), Align2::RIGHT_CENTER, "user", mono(8.5), DIM());
+            }
+            lpt.rect_stroke(cr, rad(6), Stroke::new(if on { 2.0_f32 } else { 1.0 }, if on { ACCENT() } else if hover { MID() } else { LINE() }), StrokeKind::Inside);
+            if resp.clicked() {
+                act = BAct::Pick(i);
+            }
+        }
+    }
+    for (n, &i) in vis_idx.iter().enumerate().filter(|_| !grid) {
         let rr = Rect::from_min_size(Pos2::new(list_r.left() + 2.0, list_r.top() + 2.0 + n as f32 * row_h - st.scroll), Vec2::new(list_r.width() - 4.0, row_h - 2.0));
         if rr.bottom() < list_r.top() || rr.top() > list_r.bottom() {
             continue;

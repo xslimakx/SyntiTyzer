@@ -89,11 +89,11 @@ pub fn macros(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, 
     // 1-4 in the left column, 5-8 in the right one
     for (i, m) in p.macros().iter().enumerate() {
         let x = r.left() + 4.0 + cw * (i / 4) as f32;
-        let y = r.top() + 6.0 + 66.0 * (i % 4) as f32;
+        let y = r.top() + 5.0 + 50.0 * (i % 4) as f32;
         mdst(ModDst::from_index(ModDst::Mac1 as usize + i));
         crate::ui::bare_next();
-        knob_r(ui, setter, *m, "", rc(x, y, cw, 42.0), "Macro: drag its name onto knobs, then this one knob moves them all", false, 15.0);
-        let cr = rc(x + 3.0, y + 40.0, cw - 6.0, 18.0);
+        knob_r(ui, setter, *m, "", rc(x, y, cw, 30.0), "Macro: drag its name onto knobs, then this one knob moves them all", false, 12.0);
+        let cr = rc(x + 3.0, y + 30.0, cw - 6.0, 17.0);
         if st.mac_edit.as_ref().is_some_and(|(k, _)| *k == i) {
             let mut done = false;
             if let Some((_, t)) = st.mac_edit.as_mut() {
@@ -119,7 +119,7 @@ pub fn macros(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, 
             }
         }
     }
-    ui.painter().hline(r.left() + 6.0..=r.right() - 6.0, r.top() + 272.0, Stroke::new(1.0_f32, LINE()));
+    ui.painter().hline(r.left() + 6.0..=r.right() - 6.0, r.top() + 208.0, Stroke::new(1.0_f32, LINE()));
     let chips: [(&str, ModSrc, &str); 10] = [
         ("AFTER", ModSrc::Aftertouch, "Channel aftertouch"),
         ("WHEEL", ModSrc::ModWheel, "Mod wheel (CC1)"),
@@ -134,18 +134,19 @@ pub fn macros(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, 
     ];
     let w = (r.width() - 12.0) / 3.0;
     for (n, (label, src, tip)) in chips.iter().enumerate() {
-        let rr = rc(r.left() + 6.0 + w * (n % 3) as f32 + 1.0, r.top() + 278.0 + 23.0 * (n / 3) as f32, w - 3.0, 19.0);
+        let rr = rc(r.left() + 6.0 + w * (n % 3) as f32 + 1.0, r.top() + 213.0 + 23.0 * (n / 3) as f32, w - 3.0, 19.0);
         source_chip(ui, setter, p, st, rr, label, *src, tip, now);
     }
 }
 
 // ------------------------------------------------------------------ envelope
 
-pub fn env_module(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, r: Rect) {
+pub fn env_module(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, meters: &Meters, st: &mut Gui, r: Rect) {
+    let bpm = f32::from_bits(meters.bpm.load(std::sync::atomic::Ordering::Relaxed));
     module_bg(ui, r);
     let tabs = [ModSrc::Env1, ModSrc::Env2, ModSrc::Env3, ModSrc::Env4];
     for (k, src) in tabs.iter().enumerate() {
-        let tr = rc(r.left() + 6.0 + k as f32 * 66.0, r.top() + 6.0, 64.0, 24.0);
+        let tr = rc(r.left() + 6.0 + k as f32 * 61.0, r.top() + 6.0, 59.0, 24.0);
         if mod_tab_chip(ui, p, tr, &format!("ENV {}", k + 1), *src, st.env_tab == k, ACCENT(), if k == 0 { "Envelope 1: the volume of every note" } else { "Envelope" }) {
             st.env_tab = k;
         }
@@ -153,6 +154,9 @@ pub fn env_module(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut G
     let i = st.env_tab.min(3);
     let envs: [&EnvParams; 4] = [&p.e1, &p.e2, &p.e3, &p.e4];
     let e = envs[i];
+    if pill_tip(ui, rc(r.right() - 134.0, r.top() + 7.0, 34.0, 20.0), if e.sync.value() { "BPM" } else { "MS" }, e.sync.value(), "BPM: the envelope times follow the song tempo (note lengths). MS: free time.") {
+        set_b(setter, &e.sync, !e.sync.value());
+    }
     if pill_tip(ui, rc(r.right() - 96.0, r.top() + 7.0, 88.0, 20.0), "INV.LEGATO", e.relegato.value(), "Restart this envelope on every note even in Legato mode") {
         set_b(setter, &e.relegato, !e.relegato.value());
     }
@@ -168,7 +172,9 @@ pub fn env_module(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut G
     let kw = (r.width() - 16.0) / ks.len() as f32;
     for (k, (prm, lab, tip)) in ks.iter().enumerate() {
         let x = r.left() + 8.0 + kw * k as f32;
-        let val = prm.normalized_value_to_string(prm.unmodulated_normalized_value(), true);
+        let note = if e.sync.value() && k != 3 { crate::params::env_snap(prm.value(), bpm).1 } else { None };
+        next_value_text(note);
+        let val = note.map(str::to_string).unwrap_or_else(|| prm.normalized_value_to_string(prm.unmodulated_normalized_value(), true));
         txt(ui, Pos2::new(x + kw * 0.5, r.bottom() - 98.0), Align2::CENTER_CENTER, &val, 10.0, ACCENT());
         knob_r(ui, setter, *prm, lab, rc(x, r.bottom() - 82.0, kw, 76.0), tip, false, 20.0);
     }
@@ -374,20 +380,20 @@ fn slot_block(ui: &mut Ui, setter: &ParamSetter, st: &mut Gui, r: Rect, name: &s
 }
 
 pub fn bottom_bar(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, meters: &Meters, st: &mut Gui, o: Pos2) {
-    let y = o.y + 776.0;
-    let h = 118.0;
+    let y = o.y + theme::BAR_Y;
+    let h = theme::BAR_H;
     // wheels with the two bend ranges between them
     let wr = rc(o.x + 14.0, y, 136.0, h);
     module_back(ui, wr);
     let bend = f32::from_bits(meters.bend_val.load(std::sync::atomic::Ordering::Relaxed));
     let modw = f32::from_bits(meters.mod_val.load(std::sync::atomic::Ordering::Relaxed));
     wheel(ui, rc(wr.left() + 10.0, y + 8.0, 24.0, h - 16.0), "wheel_bend", bend * 0.5 + 0.5, &meters.gui_bend, Some(0.5), "Pitch wheel (follows your keyboard, springs back)");
-    let (d, _) = num_box(ui, "bend_up", rc(wr.left() + 44.0, y + 22.0, 44.0, 24.0), &p.bend.value().to_string(), "Pitch-bend range up, semitones (drag)");
+    let (d, _) = num_box(ui, "bend_up", rc(wr.left() + 44.0, y + 16.0, 44.0, 24.0), &p.bend.value().to_string(), "Pitch-bend range up, semitones (drag)");
     if d != 0 {
         set_i(setter, &p.bend, p.bend.value() + d);
     }
     let down = if p.bend_link.value() { p.bend.value() } else { p.bend_dn.value() };
-    let (d, dbl) = num_box(ui, "bend_dn", rc(wr.left() + 44.0, y + 72.0, 44.0, 24.0), &format!("-{down}"), "Pitch-bend range down, semitones (drag). Double-click = same as up");
+    let (d, dbl) = num_box(ui, "bend_dn", rc(wr.left() + 44.0, y + 52.0, 44.0, 24.0), &format!("-{down}"), "Pitch-bend range down, semitones (drag). Double-click = same as up");
     if dbl {
         set_b(setter, &p.bend_link, true);
     } else if d != 0 {
@@ -441,7 +447,7 @@ pub fn bottom_bar(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, meters: &M
     if pill_tip(ui, bx(tr.width() - 130.0, 124.0), "OSC MAPPING", st.map_open, "Which keys and velocities play each oscillator") {
         st.map_open = !st.map_open;
     }
-    keyboard(ui, meters, rc(tr.left() + 2.0, y + 30.0, tr.width() - 4.0, h - 32.0));
+    keyboard(ui, p, meters, rc(tr.left() + 2.0, y + 30.0, tr.width() - 4.0, h - 32.0));
 
     // portamento
     let pr = rc(o.x + 1242.0, y, 202.0, h);
@@ -452,9 +458,9 @@ pub fn bottom_bar(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, meters: &M
     if check(ui, rc(pr.left() + 112.0, y + 8.0, 80.0, 20.0), "SCALED", p.porta_scaled.value(), "The glide time is per octave: small steps glide faster") {
         set_b(setter, &p.porta_scaled, !p.porta_scaled.value());
     }
-    knob_r(ui, setter, &p.glide, "PORTA", rc(pr.left() + 28.0, y + 36.0, 64.0, 78.0), "Portamento (glide) time", false, 22.0);
-    curve_box(ui, setter, &p.porta_curve, rc(pr.left() + 122.0, y + 40.0, 48.0, 48.0), "porta_curve", "Shape of the glide (drag; double-click = default)");
-    txt(ui, Pos2::new(pr.left() + 146.0, y + 106.0), Align2::CENTER_CENTER, "CURVE", 9.5, DIM());
+    knob_r(ui, setter, &p.glide, "PORTA", rc(pr.left() + 28.0, y + 22.0, 64.0, 64.0), "Portamento (glide) time", false, 15.0);
+    curve_box(ui, setter, &p.porta_curve, rc(pr.left() + 124.0, y + 32.0, 42.0, 42.0), "porta_curve", "Shape of the glide (drag; double-click = default)");
+    txt(ui, Pos2::new(pr.left() + 145.0, y + 83.0), Align2::CENTER_CENTER, "CURVE", 9.5, DIM());
 }
 
 // ------------------------------------------------------------------ OSC MAPPING window
@@ -464,75 +470,63 @@ fn note_name(n: i32) -> String {
     format!("{}{}", N[(n % 12) as usize], n / 12 - 1)
 }
 
-pub fn map_window(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut Gui, o: Pos2) {
+pub fn map_window(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, meters: &Meters, st: &mut Gui, o: Pos2) {
     if !st.map_open {
         return;
     }
-    let r = rc(o.x + 300.0, o.y + 250.0, 860.0, 392.0);
+    const W: f32 = 1190.0;
+    const H: f32 = 404.0;
+    const LEFT: f32 = 136.0;
+    let r = rc(o.x + (1460.0 - W) * 0.5, o.y + 250.0, W, H);
     let mut close = ui.input(|i| i.key_pressed(egui::Key::Escape));
     egui::Area::new(egui::Id::new("osc_map")).order(egui::Order::Foreground).fixed_pos(r.min).show(ui.ctx(), |ui| {
         ui.allocate_rect(r, Sense::click_and_drag());
         module_back(ui, r);
-        ui.painter().rect_stroke(r, rad(6), Stroke::new(1.0_f32, ACCENT()), StrokeKind::Inside);
-        txt(ui, Pos2::new(r.left() + 16.0, r.top() + 20.0), Align2::LEFT_CENTER, "OSC MAPPING", 12.0, WHITE());
-        if pill_tip(ui, rc(r.left() + 140.0, r.top() + 10.0, 52.0, 20.0), "KEY", !st.map_vel, "Edit key ranges") {
-            st.map_vel = false;
-        }
-        if pill_tip(ui, rc(r.left() + 194.0, r.top() + 10.0, 52.0, 20.0), "VEL", st.map_vel, "Edit velocity ranges") {
-            st.map_vel = true;
-        }
-        if pill_tip(ui, rc(r.right() - 140.0, r.top() + 10.0, 96.0, 20.0), "RESET ALL", false, "Every source on every key and velocity") {
-            for m in &p.map {
-                set_i(setter, &m.lo, 0);
-                set_i(setter, &m.hi, 127);
-                set_i(setter, &m.vlo, 0);
-                set_i(setter, &m.vhi, 127);
-                set_b(setter, &m.fold, false);
-            }
-        }
-        if pill_tip(ui, rc(r.right() - 36.0, r.top() + 10.0, 24.0, 20.0), "X", false, "Close") {
+        let col = palette().c[K::MAPPING];
+        let pa = ui.painter().clone();
+        pa.rect_filled(rc(r.left(), r.top(), W, 28.0), CornerRadius { nw: radu(6), ne: radu(6), sw: 0, se: 0 }, shade(0.085));
+        pa.rect_stroke(r, rad(6), Stroke::new(1.0_f32, MID()), StrokeKind::Inside);
+        txt(ui, Pos2::new(r.center().x, r.top() + 14.0), Align2::CENTER_CENTER, "OSC MAPPING", 12.0, WHITE());
+        if pill_tip(ui, rc(r.right() - 30.0, r.top() + 4.0, 24.0, 20.0), "X", false, "Close (Esc)") {
             close = true;
         }
-        let (x0, bw) = (r.left() + 96.0, 690.0f32);
-        let at = |n: f32| x0 + bw * n / 128.0;
+        let x0 = r.left() + LEFT;
+        let bw = W - LEFT - 10.0;
         let vel = st.map_vel;
-        // the ruler: a piano for keys, numbers for velocity
-        let ry = r.top() + 40.0;
-        let pa = ui.painter().clone();
-        pa.rect_filled(rc(x0, ry, bw, 20.0), rad(2), shade(0.70));
-        if vel {
-            for v in [1, 32, 64, 96, 127] {
-                txt(ui, Pos2::new(at(v as f32), ry + 10.0), Align2::CENTER_CENTER, &v.to_string(), 9.0, shade(0.10));
-            }
-        } else {
-            for n in 0..128 {
-                if matches!(n % 12, 1 | 3 | 6 | 8 | 10) {
-                    pa.rect_filled(rc(at(n as f32), ry, bw / 128.0, 12.0), rad(0), shade(-0.023));
-                } else if n % 12 == 0 {
-                    txt(ui, Pos2::new(at(n as f32) + 2.0, ry + 15.0), Align2::LEFT_CENTER, &note_name(n), 7.5, shade(0.10));
-                }
-            }
-        }
+        let kw = bw / 128.0;
+        let at = |n: f32| x0 + kw * n;
+        let note_at = |x: f32| (((x - x0) / kw).floor() as i32).clamp(0, 127);
+        txt(ui, Pos2::new(r.left() + 20.0, r.top() + 44.0), Align2::CENTER_CENTER, "FOLD", 9.5, DIM());
+        txt(ui, Pos2::new(r.left() + 52.0, r.top() + 44.0), Align2::CENTER_CENTER, "WARP", 9.5, DIM());
+        // the row under the pointer is shown on the piano
+        let hover = ui.input(|i| i.pointer.hover_pos());
+        let mut shown: Option<usize> = None;
         for (row, m) in p.map.iter().enumerate() {
-            let y = r.top() + 70.0 + 50.0 * row as f32;
-            txt(ui, Pos2::new(r.left() + 16.0, y + 20.0), Align2::LEFT_CENTER, MAP_NAMES[row], 11.0, WHITE());
-            let lane = rc(x0, y, bw, 40.0);
-            dark_box(ui, lane);
-            for n in (0..128).step_by(12) {
-                ui.painter().vline(at(n as f32), lane.top() + 1.0..=lane.bottom() - 1.0, Stroke::new(1.0_f32, shade(0.051)));
-            }
+            let y = r.top() + 58.0 + 40.0 * row as f32;
+            let lane = rc(x0, y, bw, 34.0);
+            pa.rect_filled(lane, rad(3), shade(if row % 2 == 0 { 0.012 } else { 0.028 }));
             let (lop, hip) = if vel { (&m.vlo, &m.vhi) } else { (&m.lo, &m.hi) };
             let (lo, hi) = (lop.value(), hip.value().max(lop.value()));
-            let bar = Rect::from_min_max(Pos2::new(at(lo as f32), lane.top() + 8.0), Pos2::new(at(hi as f32 + 1.0), lane.bottom() - 8.0));
-            ui.painter().rect_filled(bar, rad(3), Color32::from_rgba_unmultiplied(255, 255, 255, 30));
-            ui.painter().rect_filled(bar.shrink2(Vec2::new(0.0, 8.0)), rad(2), ACCENT());
-            // drag an end to resize, the middle to move
+            if hover.is_some_and(|q| q.x > r.left() && q.x < r.right() && q.y >= y - 3.0 && q.y < y + 37.0) {
+                shown = Some(row);
+            }
+            if check(ui, rc(r.left() + 12.0, y + 7.0, 17.0, 20.0), "", m.fold.value(), "FOLD: notes outside the key range are moved into it by octaves instead of being silent") {
+                set_b(setter, &m.fold, !m.fold.value());
+            }
+            // the arpeggiator makes no sound of its own, so it has nothing to WARP with
+            if row < 5 && check(ui, rc(r.left() + 44.0, y + 7.0, 17.0, 20.0), "", m.warp.value(), "WARP: outside its range the source is not heard, but it still works as the FM / AM / RM source of the others") {
+                set_b(setter, &m.warp, !m.warp.value());
+            }
+            txt(ui, Pos2::new(x0 - 12.0, y + 17.0), Align2::RIGHT_CENTER, MAP_NAMES[row], 11.0, WHITE());
+            let bar = Rect::from_min_max(Pos2::new(at(lo as f32), y + 10.0), Pos2::new(at(hi as f32 + 1.0), y + 24.0));
             let id = egui::Id::new(("maplane", row, vel));
-            let resp = ui.interact(lane, id, Sense::click_and_drag()).on_hover_text("Drag an end of the bar to change the range, the middle to move it. Double-click = full range");
-            let note_at = |x: f32| (((x - x0) / bw * 128.0).floor() as i32).clamp(0, 127);
+            let resp = ui.interact(lane, id, Sense::click_and_drag()).on_hover_text("Click: move the nearer end here. Drag an end to resize, the middle to move. Double-click = full range");
+            let near_lo = |x: f32| (x - bar.left()).abs() <= (x - bar.right()).abs();
             if resp.drag_started() {
                 if let Some(pt) = ui.input(|i| i.pointer.press_origin()) {
-                    let part: u8 = if (pt.x - bar.left()).abs() < 10.0 || pt.x < bar.left() { 0 } else if (pt.x - bar.right()).abs() < 10.0 || pt.x > bar.right() { 1 } else { 2 };
+                    let inside = pt.x > bar.left() + 14.0 && pt.x < bar.right() - 14.0;
+                    // a full bar has nowhere to move: its middle resizes the nearer end
+                    let part: u8 = if inside && !(lo == 0 && hi == 127) { 2 } else if near_lo(pt.x) { 0 } else { 1 };
                     ui.data_mut(|d| d.insert_temp(id, (part, note_at(pt.x) - lo)));
                 }
             }
@@ -553,11 +547,74 @@ pub fn map_window(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut G
             if resp.double_clicked() {
                 set_i(setter, lop, 0);
                 set_i(setter, hip, 127);
+            } else if resp.clicked() {
+                if let Some(pt) = resp.interact_pointer_pos() {
+                    let n = note_at(pt.x);
+                    if near_lo(pt.x) {
+                        set_i(setter, lop, n.min(hi));
+                    } else {
+                        set_i(setter, hip, n.max(lo));
+                    }
+                }
+            }
+            pa.rect_filled(bar, rad(3), if resp.hovered() || resp.dragged() { col } else { col.gamma_multiply(0.75) });
+            for x in [bar.left() + 3.0, bar.right() - 3.0] {
+                pa.line_segment([Pos2::new(x, bar.top() + 3.0), Pos2::new(x, bar.bottom() - 3.0)], Stroke::new(2.0_f32, shade(0.0)));
             }
             let s = if vel { format!("{lo} - {hi}") } else { format!("{} - {}", note_name(lo), note_name(hi)) };
-            txt(ui, Pos2::new(lane.right() - 6.0, lane.top() + 7.0), Align2::RIGHT_CENTER, &s, 8.5, DIM());
-            if row < 5 && check(ui, rc(x0 + bw + 10.0, y + 10.0, 56.0, 20.0), "FOLD", m.fold.value(), "Notes outside the key range are moved into it by octaves instead of being silent") {
-                set_b(setter, &m.fold, !m.fold.value());
+            if lo != 0 || hi != 127 {
+                txt(ui, Pos2::new(lane.right() - 6.0, y + 6.0), Align2::RIGHT_CENTER, &s, 9.0, WHITE());
+            }
+        }
+        // ---- the piano (or the velocity ruler) under the bars
+        let ky = r.top() + 58.0 + 40.0 * 6.0 + 6.0;
+        let keys = rc(x0, ky, bw, 58.0);
+        let row = shown.unwrap_or(1);
+        let m = &p.map[row];
+        let (lo, hi) = if vel { (m.vlo.value(), m.vhi.value()) } else { (m.lo.value(), m.hi.value()) };
+        pa.rect_filled(keys, rad(3), palette().c[K::KEY_WHITE]);
+        if vel {
+            pa.rect_filled(Rect::from_min_max(Pos2::new(at(lo as f32), keys.top()), Pos2::new(at(hi as f32 + 1.0), keys.bottom())), rad(2), col.gamma_multiply(0.7));
+            for v in [1, 16, 32, 48, 64, 80, 96, 112, 127] {
+                txt(ui, Pos2::new(at(v as f32 + 0.5), keys.center().y), Align2::CENTER_CENTER, &v.to_string(), 10.0, shade(0.0));
+            }
+        } else {
+            let black = |n: i32| matches!(n % 12, 1 | 3 | 6 | 8 | 10);
+            for n in 0..128 {
+                let kr = rc(at(n as f32), ky, kw, if black(n) { 36.0 } else { 58.0 });
+                let inside = n >= lo && n <= hi;
+                if meters.is_sounding(n as u8) {
+                    pa.rect_filled(kr, rad(0), palette().c[K::KEY_DOWN]);
+                } else {
+                    pa.rect_filled(kr, rad(0), if black(n) { palette().c[K::KEY_BLACK] } else { palette().c[K::KEY_WHITE] });
+                    if inside {
+                        fade_top(&pa, kr, col, 0.85, 1.0);
+                    }
+                }
+                if !black(n) && matches!(n % 12, 0 | 5) {
+                    pa.vline(at(n as f32), ky..=keys.bottom(), Stroke::new(1.0_f32, shade(0.3)));
+                }
+            }
+            for n in (0..128).step_by(12) {
+                txt(ui, Pos2::new(at(n as f32) + 3.0, keys.bottom() + 11.0), Align2::LEFT_CENTER, &note_name(n), 9.5, DIM());
+                pa.vline(at(n as f32), keys.bottom() + 2.0..=keys.bottom() + 18.0, Stroke::new(1.0_f32, LINE()));
+            }
+        }
+        txt(ui, Pos2::new(x0 - 12.0, ky + 10.0), Align2::RIGHT_CENTER, MAP_NAMES[row], 9.5, DIM());
+        if pill_tip(ui, rc(r.left() + 10.0, ky + 22.0, 54.0, 22.0), "KEY", !vel, "Edit key ranges") {
+            st.map_vel = false;
+        }
+        if pill_tip(ui, rc(r.left() + 68.0, ky + 22.0, 54.0, 22.0), "VEL", vel, "Edit velocity ranges") {
+            st.map_vel = true;
+        }
+        if pill_tip(ui, rc(r.left() + 10.0, ky + 50.0, 112.0, 22.0), "RESET ALL", false, "Every source on every key and velocity, FOLD and WARP off") {
+            for m in &p.map {
+                set_i(setter, &m.lo, 0);
+                set_i(setter, &m.hi, 127);
+                set_i(setter, &m.vlo, 0);
+                set_i(setter, &m.vhi, 127);
+                set_b(setter, &m.fold, false);
+                set_b(setter, &m.warp, false);
             }
         }
     });
@@ -568,16 +625,16 @@ pub fn map_window(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, st: &mut G
 
 // ------------------------------------------------------------------ noise power, source outputs
 
-/// NOISE on / off. Switching it on with nothing chosen picks white noise at an audible level.
-pub fn noise_power(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, c: Pos2, on: bool) {
-    let resp = ui.interact(Rect::from_center_size(c, Vec2::splat(18.0)), egui::Id::new("noise_power"), Sense::click()).on_hover_text("Noise on / off");
-    let col = if on { ACCENT() } else if resp.hovered() { WHITE() } else { DIM() };
-    let pa = ui.painter();
-    pa.circle_stroke(c, 6.0, Stroke::new(1.6_f32, col));
-    pa.line_segment([Pos2::new(c.x, c.y - 8.5), Pos2::new(c.x, c.y - 1.5)], Stroke::new(1.8_f32, col));
-    if resp.clicked() {
-        set_b(setter, &p.noise_on, !on);
-        if !on {
+/// NOISE on / off, with the same button as the other sources. Switching it on with nothing
+/// chosen picks white noise at an audible level.
+pub fn noise_power(ui: &mut Ui, setter: &ParamSetter, p: &SynthParams, c: Pos2) {
+    let was = p.noise_on.value();
+    let silent = p.noise_type.value() == NoiseType::None || p.noise_level.value() < 0.001;
+    let clicked = crate::editor::power_btn_as(ui, c, was && !silent, "Noise on / off");
+    if clicked {
+        let on = !(was && !silent);
+        set_b(setter, &p.noise_on, on);
+        if on {
             if p.noise_type.value() == NoiseType::None {
                 set_e(setter, &p.noise_type, NoiseType::White);
             }
